@@ -42,6 +42,8 @@
 
 #include "../D3DX12/d3dx12.h"
 
+#include "../../../Platform/Module.h"
+
 // Only include PIX if we build with MSVC as MSYS2 does not provide this header
 #ifdef _MSC_VER
 #include <pix.h>
@@ -53,6 +55,53 @@
 namespace LLGL
 {
 
+
+// Wrapper class to load procedures dynamically from `WinPixEventRuntime.dll`.
+class WinPixEventRuntimeModule
+{
+
+        using PFN_BEGIN_EVENT_ON_COMMANDLIST    = void (WINAPI*)(ID3D12GraphicsCommandList* commandList, UINT64 color, PCSTR formatString);
+        using PFN_END_EVENT_ON_COMMANDLIST      = void (WINAPI*)(ID3D12GraphicsCommandList* commandList);
+
+        std::unique_ptr<Module>         module_;
+        PFN_BEGIN_EVENT_ON_COMMANDLIST  beginEventProc_ = nullptr;
+        PFN_END_EVENT_ON_COMMANDLIST    endEventProc_   = nullptr;
+
+    public:
+
+        WinPixEventRuntimeModule() :
+            module_ { Module::Load("WinPixEventRuntime.dll") }
+        {
+            if (module_)
+            {
+                beginEventProc_ = reinterpret_cast<PFN_BEGIN_EVENT_ON_COMMANDLIST>(module_->LoadProcedure("PIXBeginEventOnCommandList"));
+                endEventProc_   = reinterpret_cast<PFN_END_EVENT_ON_COMMANDLIST  >(module_->LoadProcedure("PIXEndEventOnCommandList"));
+            }
+        }
+
+        void BeginEvent(ID3D12GraphicsCommandList* commandList, UINT64 color, PCSTR formatString)
+        {
+            if (beginEventProc_)
+                beginEventProc_(commandList, color, formatString);
+            #ifdef _MSC_VER
+            else
+                PIXBeginEvent(commandList, color, formatString);
+            #endif
+        }
+
+        void EnvEvent(ID3D12GraphicsCommandList* commandList)
+        {
+            if (endEventProc_)
+                endEventProc_(commandList);
+            #ifdef _MSC_VER
+            else
+                PIXEndEvent(commandList);
+            #endif
+        }
+
+};
+
+static WinPixEventRuntimeModule g_winPixModule;
 
 D3D12CommandBuffer::D3D12CommandBuffer(D3D12RenderSystem& renderSystem, const CommandBufferDescriptor& desc) :
     cmdSignatureFactory_ { &(renderSystem.GetSignatureFactory())                         },
@@ -1192,16 +1241,12 @@ void D3D12CommandBuffer::DispatchIndirect(Buffer& buffer, std::uint64_t offset)
 
 void D3D12CommandBuffer::PushDebugGroup(const char* name)
 {
-    #ifdef _MSC_VER
-    PIXBeginEvent(GetNative(), 0, name);
-    #endif
+    g_winPixModule.BeginEvent(GetNative(), 0, name);
 }
 
 void D3D12CommandBuffer::PopDebugGroup()
 {
-    #ifdef _MSC_VER
-    PIXEndEvent(GetNative());
-    #endif
+    g_winPixModule.EnvEvent(GetNative());
 }
 
 /* ----- Extensions ----- */
