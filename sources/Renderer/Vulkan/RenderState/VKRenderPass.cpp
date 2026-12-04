@@ -15,17 +15,30 @@
 #include "../../../Core/Assertion.h"
 #include <LLGL/Utils/ForRange.h>
 #include <limits>
+#include <atomic>
 
 
 namespace LLGL
 {
 
 
+/*
+IDs are never reused, so a render target's cached copy of a released render pass can never match a new one.
+The downside is that such stale copies are only freed with the render target (see VKRenderTarget::renderPassCopies_).
+A 64-bit counter cannot realistically overflow; ID 0 is reserved as invalid.
+*/
+static std::uint64_t GenerateUniqueRenderPassID()
+{
+    static std::atomic<std::uint64_t> nextID{ 1 };
+    return nextID++;
+}
+
 VKRenderPass::VKRenderPass(VkDevice device) :
-    renderPass_          { device, vkDestroyRenderPass },
-    colorResolveBitmask_ { 0                           },
-    depthResolveMode_    { ResolveMode::Optimal        },
-    stencilResolveMode_  { ResolveMode::Optimal        }
+    renderPass_          { device, vkDestroyRenderPass  },
+    uniqueID_            { GenerateUniqueRenderPassID() },
+    colorResolveBitmask_ { 0                            },
+    depthResolveMode_    { ResolveMode::Optimal         },
+    stencilResolveMode_  { ResolveMode::Optimal         }
 {
 }
 
@@ -451,6 +464,16 @@ void VKRenderPass::CreateVkRenderPassWithDescriptors(
         depthStencilResolveAttachmentRef.layout     = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         sanitizedAttachmentDescs.push_back(attachmentDescs[numAttachments + numColorAttachments]);
     }
+
+    /* Keep input descriptors so render targets can create compatible copies with their own attachment layouts */
+    const std::uint32_t numInputAttachmentDescs =
+    (
+        numAttachments +
+        (hasMultiSampling ? numColorAttachments : 0u) +
+        (hasDepthStencilResolveAttachment ? 1u : 0u)
+    );
+    attachmentDescs_.assign(attachmentDescs, attachmentDescs + numInputAttachmentDescs);
+
     /* A resolve mode for an aspect the format does not have is ignored, so it does not count as resolving */
     const Format depthStencilFormat = (hasDepthStencil ? VKTypes::Unmap(attachmentDescs[numColorAttachments].format) : Format::Undefined);
     const bool resolvesDepthStencil =

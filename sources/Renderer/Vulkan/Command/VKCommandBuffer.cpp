@@ -754,6 +754,7 @@ void VKCommandBuffer::BeginRenderPass(
     LLGL_ASSERT(!IsSecondaryCmdBuffer());
 
     bool hasDepthStencilResolveTarget = false;
+    VKRenderTarget* renderTargetVK = nullptr;
 
     if (LLGL::IsInstanceOf<SwapChain>(renderTarget))
     {
@@ -774,17 +775,17 @@ void VKCommandBuffer::BeginRenderPass(
     else
     {
         /* Get Vulkan render target object and store its extent for subsequent commands */
-        auto& renderTargetVK = LLGL_CAST(VKRenderTarget&, renderTarget);
+        renderTargetVK = LLGL_CAST(VKRenderTarget*, &renderTarget);
 
         /* Store information about framebuffer attachments */
-        renderPass_                     = renderTargetVK.GetVkRenderPass();
-        secondaryRenderPass_            = renderTargetVK.GetSecondaryVkRenderPass();
-        framebuffer_                    = renderTargetVK.GetVkFramebuffer();
-        framebufferRenderArea_.extent   = renderTargetVK.GetVkExtent();
-        numColorAttachments_            = renderTargetVK.GetNumColorAttachments();
-        hasDepthAttachment_             = renderTargetVK.HasDepthAttachment();
-        hasStencilAttachment_           = renderTargetVK.HasStencilAttachment();
-        hasDepthStencilResolveTarget    = renderTargetVK.HasDepthStencilResolveTarget();
+        renderPass_                     = renderTargetVK->GetVkRenderPass();
+        secondaryRenderPass_            = renderTargetVK->GetSecondaryVkRenderPass();
+        framebuffer_                    = renderTargetVK->GetVkFramebuffer();
+        framebufferRenderArea_.extent   = renderTargetVK->GetVkExtent();
+        numColorAttachments_            = renderTargetVK->GetNumColorAttachments();
+        hasDepthAttachment_             = renderTargetVK->HasDepthAttachment();
+        hasStencilAttachment_           = renderTargetVK->HasStencilAttachment();
+        hasDepthStencilResolveTarget    = renderTargetVK->HasDepthStencilResolveTarget();
     }
 
     hasDynamicScissorRect_ = false;
@@ -802,7 +803,7 @@ void VKCommandBuffer::BeginRenderPass(
             renderPassVK->HasDepthStencilResolve() == hasDepthStencilResolveTarget,
             "render pass and render target mismatch in depth-stencil resolve attachment"
         );
-        renderPass_ = renderPassVK->GetVkRenderPass();
+        renderPass_ = (renderTargetVK != nullptr ? renderTargetVK->GetOrCreateVkRenderPass(*renderPassVK) : renderPassVK->GetVkRenderPass());
         ConvertRenderPassClearValues(*renderPassVK, numClearValuesVK, clearValuesVK, numClearValues, clearValues);
     }
 

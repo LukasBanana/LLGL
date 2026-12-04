@@ -32,6 +32,8 @@ VKRenderTarget::VKRenderTarget(
     VKDeviceMemoryManager&          deviceMemoryMngr,
     const RenderTargetDescriptor&   desc)
 :
+    physicalDevice_      { physicalDevice                             },
+    device_              { device                                     },
     resolution_          { desc.resolution                            },
     framebuffer_         { device, vkDestroyFramebuffer               },
     defaultRenderPass_   { device                                     },
@@ -63,6 +65,9 @@ VKRenderTarget::VKRenderTarget(
     }
     CreateSecondaryRenderPass(physicalDevice, device, desc);
     CreateFramebuffer(device, deviceMemoryMngr, desc);
+
+    /* Render passes from the descriptor end in swap-chain layouts, so begin with a copy that ends in this render target's layouts */
+    primaryNativeRenderPass_ = GetOrCreateVkRenderPass(*renderPass_);
 }
 
 Extent2D VKRenderTarget::GetResolution() const
@@ -98,6 +103,33 @@ const RenderPass* VKRenderTarget::GetRenderPass() const
 bool VKRenderTarget::HasMultiSampling() const
 {
     return (sampleCountBits_ > VK_SAMPLE_COUNT_1_BIT);
+}
+
+VkRenderPass VKRenderTarget::GetOrCreateVkRenderPass(const VKRenderPass& renderPass)
+{
+    if (&renderPass == &defaultRenderPass_)
+        return defaultRenderPass_.GetVkRenderPass();
+
+    /* Find existing copy, starting with the one used last */
+    const std::uint64_t sourceID = renderPass.GetUniqueID();
+    if (lastRenderPassCopy_ < renderPassCopies_.size() && renderPassCopies_[lastRenderPassCopy_].sourceID == sourceID)
+        return renderPassCopies_[lastRenderPassCopy_].renderPass->GetVkRenderPass();
+
+    for_range(i, renderPassCopies_.size())
+    {
+        if (renderPassCopies_[i].sourceID == sourceID)
+        {
+            lastRenderPassCopy_ = i;
+            return renderPassCopies_[i].renderPass->GetVkRenderPass();
+        }
+    }
+
+    /* Create new copy of the render pass */
+    std::unique_ptr<VKRenderPass> renderPassCopy = MakeUnique<VKRenderPass>(device_);
+    CreateRenderPassCopy(*renderPassCopy, renderPass);
+    lastRenderPassCopy_ = renderPassCopies_.size();
+    renderPassCopies_.push_back(RenderPassCopy{ sourceID, std::move(renderPassCopy) });
+    return renderPassCopies_.back().renderPass->GetVkRenderPass();
 }
 
 
@@ -274,6 +306,52 @@ void VKRenderTarget::CreateRenderPass(
     renderPass.CreateVkRenderPassWithDescriptors(
         device, numTargetAttachments, numColorAttachments_, attachmentDescs, sampleCountBits_, numViews_, hasDepthStencilResolve,
         colorResolveModes, depthResolveMode, stencilResolveMode
+    );
+
+    /* Formats and layouts are the same for all render passes of this render target; only load and store operations differ */
+    attachmentDescs_ = renderPass.GetAttachmentDescs();
+}
+
+void VKRenderTarget::CreateRenderPassCopy(VKRenderPass& outRenderPass, const VKRenderPass& sourceRenderPass)
+{
+    const std::vector<VkAttachmentDescription>& srcAttachmentDescs = sourceRenderPass.GetAttachmentDescs();
+    LLGL_ASSERT(
+        srcAttachmentDescs.size() == attachmentDescs_.size(),
+        "render pass and render target mismatch in number of attachments (%zu and %zu)",
+        srcAttachmentDescs.size(), attachmentDescs_.size()
+    );
+
+    /* Take load and store operations from the source render pass and layouts from this render target */
+    std::vector<VkAttachmentDescription> attachmentDescs = attachmentDescs_;
+    for_range(i, attachmentDescs.size())
+    {
+        VkAttachmentDescription& dst = attachmentDescs[i];
+        const VkAttachmentDescription& src = srcAttachmentDescs[i];
+
+        dst.loadOp  = src.loadOp;
+        dst.storeOp = src.storeOp;
+        if (VKTypes::IsVkFormatStencil(dst.format))
+        {
+            dst.stencilLoadOp   = src.stencilLoadOp;
+            dst.stencilStoreOp  = src.stencilStoreOp;
+        }
+
+        const bool isLoadingContent = (dst.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD || dst.stencilLoadOp == VK_ATTACHMENT_LOAD_OP_LOAD);
+        dst.initialLayout = (isLoadingContent ? dst.finalLayout : VK_IMAGE_LAYOUT_UNDEFINED);
+    }
+
+    if (hasDepthStencilResolve_)
+        sourceRenderPass.ValidateDepthStencilResolveModes(physicalDevice_.GetProperties(), depthStencilFormat_);
+
+    ResolveMode colorResolveModes[LLGL_MAX_NUM_COLOR_ATTACHMENTS];
+    for_range(i, numColorAttachments_)
+        colorResolveModes[i] = sourceRenderPass.GetColorResolveMode(i);
+
+    const std::uint32_t numTargetAttachments = (depthStencilFormat_ != Format::Undefined ? numColorAttachments_ + 1 : numColorAttachments_);
+
+    outRenderPass.CreateVkRenderPassWithDescriptors(
+        device_, numTargetAttachments, numColorAttachments_, attachmentDescs.data(), sampleCountBits_, numViews_, hasDepthStencilResolve_,
+        colorResolveModes, sourceRenderPass.GetDepthResolveMode(), sourceRenderPass.GetStencilResolveMode()
     );
 }
 

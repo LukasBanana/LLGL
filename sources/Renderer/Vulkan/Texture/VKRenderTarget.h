@@ -54,11 +54,17 @@ class VKRenderTarget final : public RenderTarget
             return framebuffer_;
         }
 
-        // Returns the Vulkan render pass object.
+        // Returns the Vulkan render pass object this render target begins with by default.
         inline VkRenderPass GetVkRenderPass() const
         {
-            return renderPass_->GetVkRenderPass();
+            return primaryNativeRenderPass_;
         }
+
+        /*
+        Returns a Vulkan render pass that is compatible with the specified one and has its load and store operations,
+        but begins and ends in the default layouts of this render target's attachments. Creates it on first use.
+        */
+        VkRenderPass GetOrCreateVkRenderPass(const VKRenderPass& renderPass);
 
         // Returns true if this render target has a depth-stencil resolve target.
         inline bool HasDepthStencilResolveTarget() const
@@ -98,6 +104,12 @@ class VKRenderTarget final : public RenderTarget
         void CreateDefaultRenderPass(const VKPhysicalDevice& physicalDevice, VkDevice device, const RenderTargetDescriptor& desc);
         void CreateSecondaryRenderPass(const VKPhysicalDevice& physicalDevice, VkDevice device, const RenderTargetDescriptor& desc);
 
+        /*
+        Creates a render pass compatible with 'sourceRenderPass' that has its load/store operations and resolve modes,
+        but this render target's attachment layouts. Vulkan ignores operations and layouts for render pass compatibility.
+        */
+        void CreateRenderPassCopy(VKRenderPass& outRenderPass, const VKRenderPass& sourceRenderPass);
+
         VkImageView CreateAttachmentImageView(
             VkDevice                    device,
             VKTexture*                  textureVK,
@@ -118,24 +130,41 @@ class VKRenderTarget final : public RenderTarget
 
         using VKColorBufferPtr = std::unique_ptr<VKColorBuffer>;
 
-        Extent2D                        resolution_;
+        // Copy of a render pass that was used with this render target; see CreateRenderPassCopy().
+        struct RenderPassCopy
+        {
+            std::uint64_t                   sourceID;   // Unique ID of the source render pass; IDs are never reused, so released render passes cannot match.
+            std::unique_ptr<VKRenderPass>   renderPass;
+        };
 
-        VKPtr<VkFramebuffer>            framebuffer_;
-        const VKRenderPass*             renderPass_             = nullptr;
-        VKRenderPass                    defaultRenderPass_;
-        VKRenderPass                    secondaryRenderPass_;
+    private:
 
-        std::vector<VKPtr<VkImageView>> attachmentViews_;
+        const VKPhysicalDevice&                 physicalDevice_;
+        VkDevice                                device_                     = VK_NULL_HANDLE;
 
-        VKDepthStencilBuffer            depthStencilBuffer_;
-        VKDepthStencilBuffer            depthStencilResolveBuffer_;                     // Internal depth-stencil resolve target if the render pass resolves depth-stencil without a resolve texture
-        Format                          depthStencilFormat_     = Format::Undefined;    // Format either from internal depth-stencil buffer or attachmed texture.
-        std::vector<VKColorBufferPtr>   colorBuffers_;                                  // Internal color buffers for multi-sampling
+        Extent2D                                resolution_;
 
-        std::uint32_t                   numColorAttachments_    = 0;
-        VkSampleCountFlagBits           sampleCountBits_        = VK_SAMPLE_COUNT_1_BIT;
-        std::uint32_t                   numViews_               = 1;    // Number of views for multiview rendering (from the render pass), or 1.
-        bool                            hasDepthStencilResolve_ = false;
+        VKPtr<VkFramebuffer>                    framebuffer_;
+        const VKRenderPass*                     renderPass_                 = nullptr;
+        VKRenderPass                            defaultRenderPass_;
+        VKRenderPass                            secondaryRenderPass_;
+        VkRenderPass                            primaryNativeRenderPass_    = VK_NULL_HANDLE;       // Either from 'defaultRenderPass_' or a copy of the render pass from the descriptor
+
+        std::vector<VkAttachmentDescription>    attachmentDescs_;                                   // Attachment descriptors with this render target's formats and layouts
+        std::vector<RenderPassCopy>             renderPassCopies_;                                  // Render pass copies created on first use; never shrinks until this render target is released
+        std::size_t                             lastRenderPassCopy_         = 0;                    // Index into 'renderPassCopies_' of the copy that was returned last
+
+        std::vector<VKPtr<VkImageView>>         attachmentViews_;
+
+        VKDepthStencilBuffer                    depthStencilBuffer_;
+        VKDepthStencilBuffer                    depthStencilResolveBuffer_;                         // Internal target if the render pass resolves depth-stencil without a resolve texture
+        Format                                  depthStencilFormat_         = Format::Undefined;    // Format either from internal depth-stencil buffer or attachmed texture.
+        std::vector<VKColorBufferPtr>           colorBuffers_;                                      // Internal color buffers for multi-sampling
+
+        std::uint32_t                           numColorAttachments_        = 0;
+        VkSampleCountFlagBits                   sampleCountBits_            = VK_SAMPLE_COUNT_1_BIT;
+        std::uint32_t                           numViews_                   = 1;                    // Number of views for multiview rendering (from the render pass), or 1.
+        bool                                    hasDepthStencilResolve_     = false;
 
 };
 

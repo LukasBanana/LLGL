@@ -14,6 +14,7 @@
 #include "../Vulkan.h" // Configures the platform surface extension before <vulkan/vulkan.h> is pulled in
 #include "../VKPtr.h"
 #include <cstdint>
+#include <vector>
 
 
 namespace LLGL
@@ -62,6 +63,18 @@ class VKRenderPass final : public RenderPass
         inline VkRenderPass GetVkRenderPass() const
         {
             return renderPass_;
+        }
+
+        // Returns the ID of this render pass, which is unique for the lifetime of the process.
+        inline std::uint64_t GetUniqueID() const
+        {
+            return uniqueID_;
+        }
+
+        // Returns the attachment descriptors in the order of CreateVkRenderPassWithDescriptors(), including disabled resolve targets.
+        inline const std::vector<VkAttachmentDescription>& GetAttachmentDescs() const
+        {
+            return attachmentDescs_;
         }
 
         // Returns true if this render pass has a depth-stencil resolve attachment.
@@ -129,19 +142,22 @@ class VKRenderPass final : public RenderPass
 
     private:
 
-        VKPtr<VkRenderPass>     renderPass_;
-        bool                    hasDepthStencilResolve_ = false;
+        VKPtr<VkRenderPass>                     renderPass_;
+        std::uint64_t                           uniqueID_               = 0;
+        bool                                    hasDepthStencilResolve_ = false;
 
-        std::uint64_t           clearValuesMask_        = 0;
-        std::uint8_t            depthStencilIndex_      = 0xFFu;
-        std::uint8_t            numClearValues_         = 0;
-        std::uint8_t            numColorAttachments_    = 0;
-        VkSampleCountFlagBits   sampleCountBits_        = VK_SAMPLE_COUNT_1_BIT;
-        std::uint32_t           numViews_               = 1;
+        std::vector<VkAttachmentDescription>    attachmentDescs_;
 
-        std::uint32_t           colorResolveBitmask_    : 24;
-        ResolveMode             depthResolveMode_       : 4;
-        ResolveMode             stencilResolveMode_     : 4;
+        std::uint64_t                           clearValuesMask_        = 0;
+        std::uint8_t                            depthStencilIndex_      = 0xFFu;
+        std::uint8_t                            numClearValues_         = 0;
+        std::uint8_t                            numColorAttachments_    = 0;
+        VkSampleCountFlagBits                   sampleCountBits_        = VK_SAMPLE_COUNT_1_BIT;
+        std::uint32_t                           numViews_               = 1;
+
+        std::uint32_t                           colorResolveBitmask_    : 24;
+        ResolveMode                             depthResolveMode_       : 4;
+        ResolveMode                             stencilResolveMode_     : 4;
 
 };
 
