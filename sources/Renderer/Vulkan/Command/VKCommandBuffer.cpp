@@ -288,20 +288,22 @@ void VKCommandBuffer::CopyBufferFromTexture(
         region.imageExtent                      = VKTypes::ToVkExtent(srcRegion.extent);
     }
 
+    const TextureSubresource subresource{ srcRegion.subresource.baseArrayLayer, srcRegion.subresource.numArrayLayers, srcRegion.subresource.baseMipLevel, 1u };
+
+    const bool isInsideRenderPass = IsInsideRenderPass();
+    if (isInsideRenderPass)
+        PauseRenderPass();
+
     //TODO: context must detect if barriers are incompatible
     context_.BufferMemoryBarrier(dstBufferVK.GetVkBuffer(), 0, VK_WHOLE_SIZE, VK_ACCESS_NONE, VK_ACCESS_TRANSFER_WRITE_BIT);
-    VkImageLayout oldLayout = srcTextureVK.TransitionImageLayout(context_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, true);
+    srcTextureVK.TransitionFromDefaultLayout(context_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, subresource, true);
 
-    if (IsInsideRenderPass())
-    {
-        PauseRenderPass();
-        context_.CopyImageToBuffer(srcTextureVK, dstBufferVK, region);
+    context_.CopyImageToBuffer(srcTextureVK, dstBufferVK, region);
+
+    srcTextureVK.TransitionToDefaultLayout(context_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, subresource, true);
+
+    if (isInsideRenderPass)
         ResumeRenderPass();
-    }
-    else
-        context_.CopyImageToBuffer(srcTextureVK, dstBufferVK, region);
-
-    srcTextureVK.TransitionImageLayout(context_, oldLayout, true);
 }
 
 void VKCommandBuffer::FillBuffer(
@@ -395,20 +397,22 @@ void VKCommandBuffer::CopyTextureFromBuffer(
         region.imageExtent                      = VKTypes::ToVkExtent(dstRegion.extent);
     }
 
+    const TextureSubresource subresource{ dstRegion.subresource.baseArrayLayer, dstRegion.subresource.numArrayLayers, dstRegion.subresource.baseMipLevel, 1u };
+
+    const bool isInsideRenderPass = IsInsideRenderPass();
+    if (isInsideRenderPass)
+        PauseRenderPass();
+
     //TODO: context must detect if barriers are incompatible
     context_.BufferMemoryBarrier(srcBufferVK.GetVkBuffer(), 0, VK_WHOLE_SIZE, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_NONE);
-    VkImageLayout oldLayout = dstTextureVK.TransitionImageLayout(context_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true);
+    dstTextureVK.TransitionFromDefaultLayout(context_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, subresource, true);
 
-    if (IsInsideRenderPass())
-    {
-        PauseRenderPass();
-        context_.CopyBufferToImage(srcBufferVK, dstTextureVK, region);
+    context_.CopyBufferToImage(srcBufferVK, dstTextureVK, region);
+
+    dstTextureVK.TransitionToDefaultLayout(context_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, subresource, true);
+
+    if (isInsideRenderPass)
         ResumeRenderPass();
-    }
-    else
-        context_.CopyBufferToImage(srcBufferVK, dstTextureVK, region);
-
-    dstTextureVK.TransitionImageLayout(context_, oldLayout, true);
 }
 
 void VKCommandBuffer::CopyTextureFromFramebuffer(
@@ -464,7 +468,8 @@ void VKCommandBuffer::GenerateMips(Texture& texture)
         textureVK.GetVkImage(),
         textureVK.GetVkFormat(),
         textureVK.GetVkExtent(),
-        TextureSubresource{ 0, textureVK.GetNumArrayLayers(), 0, textureVK.GetNumMipLevels() }
+        TextureSubresource{ 0, textureVK.GetNumArrayLayers(), 0, textureVK.GetNumMipLevels() },
+        textureVK.GetVkImageLayout()
     );
 }
 
@@ -482,7 +487,8 @@ void VKCommandBuffer::GenerateMips(Texture& texture, const TextureSubresource& s
             textureVK.GetVkImage(),
             textureVK.GetVkFormat(),
             textureVK.GetVkExtent(),
-            subresource
+            subresource,
+            textureVK.GetVkImageLayout()
         );
     }
 }
@@ -779,8 +785,6 @@ void VKCommandBuffer::BeginRenderPass(
         hasDepthAttachment_             = renderTargetVK.HasDepthAttachment();
         hasStencilAttachment_           = renderTargetVK.HasStencilAttachment();
         hasDepthStencilResolveTarget    = renderTargetVK.HasDepthStencilResolveTarget();
-
-        renderTargetVK.OverrideImageLayoutsForRenderPass();
     }
 
     hasDynamicScissorRect_ = false;

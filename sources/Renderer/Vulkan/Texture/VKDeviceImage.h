@@ -21,8 +21,6 @@ namespace LLGL
 
 class VKDeviceMemoryRegion;
 class VKDeviceMemoryManager;
-class VKCommandContext;
-struct TextureSubresource;
 
 // Wrapper class for VkImage handle.
 class VKDeviceImage
@@ -65,7 +63,7 @@ class VKDeviceImage
 
         // Takes ownership of an externally-owned VkImage. The image is held as a weak reference;
         // this VKDeviceImage will not destroy it.
-        void TakeVkImageOwnership(VkImage externalImage, VkImageLayout initialLayout);
+        void TakeVkImageOwnership(VkImage externalImage);
 
         void ReleaseVkImage();
 
@@ -78,23 +76,10 @@ class VKDeviceImage
             const VkComponentMapping*       components          = nullptr
         );
 
-        VkImageLayout TransitionImageLayout(
-            VKCommandContext&           context,
-            VkFormat                    format,
-            VkImageLayout               newLayout,
-            const TextureSubresource&   subresource
-        );
-
         // Returns the native VkImage handle.
         inline VkImage GetVkImage() const
         {
             return image_;
-        }
-
-        // Returns the native VkImageLayout state of this image.
-        inline VkImageLayout GetVkImageLayout() const
-        {
-            return layout_;
         }
 
         // Returns the region of the hardware device memory.
@@ -109,17 +94,9 @@ class VKDeviceImage
             return memoryRequirements_;
         }
 
-        // Overrides the image layout. This is not called a setter to indicate that this should only be called
-        // by classes that need to override this value, such as VKRenderTarget.
-        inline void OverrideVkImageLayout(VkImageLayout layout)
-        {
-            layout_ = layout;
-        }
-
     private:
 
         VKPtr<VkImage>          image_;
-        VkImageLayout           layout_             = VK_IMAGE_LAYOUT_UNDEFINED;
         VkMemoryRequirements    memoryRequirements_ = {};
         VKDeviceMemoryRegion*   memoryRegion_       = nullptr;
 

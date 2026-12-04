@@ -312,27 +312,6 @@ void VKRenderSystem::UnmapBuffer(Buffer& buffer)
 
 /* ----- Textures ----- */
 
-// Tries to find an optimal initial VkImageLayout for the specified texture format and binding flags
-static VkImageLayout FindOptimalInitialVkImageLayout(Format format, long bindFlags)
-{
-    if ((bindFlags & BindFlags::CopyDst) != 0)
-        return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    if ((bindFlags & BindFlags::CopySrc) != 0)
-        return VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-    if ((bindFlags & BindFlags::ColorAttachment) != 0)
-        return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    if ((bindFlags & BindFlags::DepthStencilAttachment) != 0)
-    {
-        /* The aspect-specific layouts (DEPTH_ATTACHMENT_OPTIMAL / STENCIL_ATTACHMENT_OPTIMAL) require Vulkan 1.2
-           or VK_KHR_separate_depth_stencil_layouts, neither of which this backend requires, so use the combined
-           layout. It is valid for depth-only, stencil-only and combined formats alike. */
-        return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    }
-    if ((bindFlags & BindFlags::Sampled) != 0)
-        return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    return VK_IMAGE_LAYOUT_UNDEFINED;
-}
-
 Texture* VKRenderSystem::CreateTexture(const TextureDescriptor& textureDesc, const ImageView* initialImage)
 {
     /* Determine size of image for staging buffer (block-aware overload: the texel-count one
@@ -429,6 +408,8 @@ Texture* VKRenderSystem::CreateTexture(const TextureDescriptor& textureDesc, con
     /* Create device texture */
     VKTexture* textureVK = textures_.emplace<VKTexture>(device_, *deviceMemoryMngr_, textureDesc);
 
+    const TextureSubresource fullSubresource{ 0, textureVK->GetNumArrayLayers(), 0, textureVK->GetNumMipLevels() };
+
     if (initialData != nullptr && !IsMultiSampleTexture(textureDesc.type))
     {
         /* Create staging buffer */
@@ -449,9 +430,14 @@ Texture* VKRenderSystem::CreateTexture(const TextureDescriptor& textureDesc, con
         /* Copy staging buffer into hardware texture, then transfer image into sampling-ready state */
         VkCommandBuffer cmdBuffer = AllocCommandBuffer();
         {
-            const TextureSubresource subresource{ 0, textureVK->GetNumArrayLayers(), 0, textureVK->GetNumMipLevels() };
-
-            textureVK->TransitionImageLayout(context_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true);
+            context_.ImageMemoryBarrier(
+                textureVK->GetVkImage(),
+                textureVK->GetVkFormat(),
+                VK_IMAGE_LAYOUT_UNDEFINED,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                fullSubresource,
+                true
+            );
 
             /* Determine row length (in pixels) for image upload with padding */
             const std::uint32_t rowLength   = (bytesPerPixel > 0 ? srcRowStride / bytesPerPixel : 0);
@@ -463,14 +449,12 @@ Texture* VKRenderSystem::CreateTexture(const TextureDescriptor& textureDesc, con
                 textureVK->GetVkFormat(),
                 VkOffset3D{ 0, 0, 0 },
                 textureVK->GetVkExtent(),
-                subresource,
+                fullSubresource,
                 rowLength,
                 imageHeight
             );
 
-            /* Prepare image layout to be in its optimal state initially */
-            if ((textureVK->GetUsageFlags() & VK_IMAGE_USAGE_SAMPLED_BIT) != 0)
-                textureVK->TransitionImageLayout(context_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+            textureVK->TransitionToDefaultLayout(context_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, fullSubresource, true);
 
             /* Generate MIP-maps if enabled */
             if (initialImage != nullptr && MustGenerateMipsOnCreate(textureDesc))
@@ -479,7 +463,8 @@ Texture* VKRenderSystem::CreateTexture(const TextureDescriptor& textureDesc, con
                     textureVK->GetVkImage(),
                     textureVK->GetVkFormat(),
                     textureVK->GetVkExtent(),
-                    subresource
+                    fullSubresource,
+                    textureVK->GetVkImageLayout()
                 );
             }
         }
@@ -490,16 +475,19 @@ Texture* VKRenderSystem::CreateTexture(const TextureDescriptor& textureDesc, con
     }
     else
     {
-        /* Initialize image layout */
-        const VkImageLayout initialLayout = FindOptimalInitialVkImageLayout(textureDesc.format, textureDesc.bindFlags);
-        if (initialLayout != VK_IMAGE_LAYOUT_UNDEFINED)
+        /* Without initial data, image content is undefined and only needs to enter its default layout */
+        VkCommandBuffer cmdBuffer = AllocCommandBuffer();
         {
-            VkCommandBuffer cmdBuffer = AllocCommandBuffer();
-            {
-                textureVK->TransitionImageLayout(context_, initialLayout, true);
-            }
-            FlushCommandBuffer(cmdBuffer);
+            context_.ImageMemoryBarrier(
+                textureVK->GetVkImage(),
+                textureVK->GetVkFormat(),
+                VK_IMAGE_LAYOUT_UNDEFINED,
+                textureVK->GetVkImageLayout(),
+                fullSubresource,
+                true
+            );
         }
+        FlushCommandBuffer(cmdBuffer);
     }
 
     /* Create primary image view for texture */
@@ -586,7 +574,7 @@ void VKRenderSystem::WriteTexture(Texture& texture, const TextureRegion& texture
     /* Copy staging buffer into hardware texture, then transfer image into sampling-ready state */
     VkCommandBuffer cmdBuffer = AllocCommandBuffer();
     {
-        VkImageLayout oldLayout = textureVK.TransitionImageLayout(context_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, subresource, true);
+        textureVK.TransitionFromDefaultLayout(context_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, subresource, true);
 
         /* Use input offset and extent (instead of transient dimensions) because copy operation takes subresource parameters into account */
         context_.CopyBufferToImage(
@@ -598,7 +586,7 @@ void VKRenderSystem::WriteTexture(Texture& texture, const TextureRegion& texture
             subresource
         );
 
-        textureVK.TransitionImageLayout(context_, oldLayout, subresource, true);
+        textureVK.TransitionToDefaultLayout(context_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, subresource, true);
     }
     FlushCommandBuffer(cmdBuffer);
 
@@ -649,7 +637,7 @@ void VKRenderSystem::ReadTexture(Texture& texture, const TextureRegion& textureR
     /* Copy staging buffer into hardware texture, then transfer image into sampling-ready state */
     VkCommandBuffer cmdBuffer = AllocCommandBuffer();
     {
-        VkImageLayout oldLayout = textureVK.TransitionImageLayout(context_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, subresource, true);
+        textureVK.TransitionFromDefaultLayout(context_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, subresource, true);
 
         /* Use input offset and extent (instead of transient dimensions) because copy operation takes subresource parameters into account */
         context_.CopyImageToBuffer(
@@ -663,7 +651,7 @@ void VKRenderSystem::ReadTexture(Texture& texture, const TextureRegion& textureR
             stencilBufferOffset
         );
 
-        textureVK.TransitionImageLayout(context_, oldLayout, subresource, true);
+        textureVK.TransitionToDefaultLayout(context_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, subresource, true);
     }
     FlushCommandBuffer(cmdBuffer);
 

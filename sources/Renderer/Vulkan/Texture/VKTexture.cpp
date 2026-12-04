@@ -51,12 +51,13 @@ VKTexture::VKTexture(
     VKDeviceMemoryManager&      deviceMemoryMngr,
     const TextureDescriptor&    desc)
 :
-    Texture        { desc.type, desc.bindFlags         },
-    device_        { device                            },
-    image_         { device                            },
-    imageView_     { device, vkDestroyImageView        },
-    format_        { VKTypes::Map(desc.format)         },
-    swizzleFormat_ { MapToVKSwizzleFormat(desc.format) }
+    Texture        { desc.type, desc.bindFlags               },
+    device_        { device                                  },
+    image_         { device                                  },
+    imageView_     { device, vkDestroyImageView              },
+    format_        { VKTypes::Map(desc.format)               },
+    defaultLayout_ { GetDefaultVkImageLayout(desc.bindFlags) },
+    swizzleFormat_ { MapToVKSwizzleFormat(desc.format)       }
 {
     /* Create Vulkan image and allocate memory region */
     CreateImage(device, desc);
@@ -66,18 +67,19 @@ VKTexture::VKTexture(
 }
 
 VKTexture::VKTexture(VkDevice device, const VKExternalImageInfo &params) :
-    Texture          { params.type, params.bindFlags },
-    device_          { device                        },
-    image_           { /* dummy deleter */           },
-    imageView_       { device, vkDestroyImageView    },
-    format_          { params.format                 },
-    extent_          { params.extent                 },
-    numMipLevels_    { params.numMipLevels           },
-    numArrayLayers_  { params.numArrayLayers         },
-    sampleCountBits_ { params.sampleCountBits        },
-    usageFlags_      { params.usageFlags             }
+    Texture          { params.type, params.bindFlags             },
+    device_          { device                                    },
+    image_           { /* dummy deleter */                       },
+    imageView_       { device, vkDestroyImageView                },
+    format_          { params.format                             },
+    extent_          { params.extent                             },
+    numMipLevels_    { params.numMipLevels                       },
+    numArrayLayers_  { params.numArrayLayers                     },
+    sampleCountBits_ { params.sampleCountBits                    },
+    usageFlags_      { params.usageFlags                         },
+    defaultLayout_   { GetDefaultVkImageLayout(params.bindFlags) }
 {
-    image_.TakeVkImageOwnership(params.image, params.initialLayout);
+    image_.TakeVkImageOwnership(params.image);
     CreateInternalImageView(device);
 }
 
@@ -361,28 +363,38 @@ void VKTexture::CreateInternalImageView(VkDevice device)
     }
 }
 
-VkImageLayout VKTexture::TransitionImageLayout(
-    VKCommandContext&           context,
-    VkImageLayout               newLayout,
-    bool                        flushBarrier)
-{
-    const TextureSubresource fullSubresource{ 0, numArrayLayers_, 0, numMipLevels_ };
-    VkImageLayout oldLayout = image_.TransitionImageLayout(context, GetVkFormat(), newLayout, fullSubresource);
-    if (flushBarrier)
-        context.FlushBarriers();
-    return oldLayout;
-}
-
-VkImageLayout VKTexture::TransitionImageLayout(
+void VKTexture::TransitionFromDefaultLayout(
     VKCommandContext&           context,
     VkImageLayout               newLayout,
     const TextureSubresource&   subresource,
     bool                        flushBarrier)
 {
-    VkImageLayout oldLayout = image_.TransitionImageLayout(context, GetVkFormat(), newLayout, subresource);
-    if (flushBarrier)
-        context.FlushBarriers();
-    return oldLayout;
+    context.ImageMemoryBarrier(GetVkImage(), GetVkFormat(), defaultLayout_, newLayout, subresource, flushBarrier);
+}
+
+void VKTexture::TransitionToDefaultLayout(
+    VKCommandContext&           context,
+    VkImageLayout               oldLayout,
+    const TextureSubresource&   subresource,
+    bool                        flushBarrier)
+{
+    context.ImageMemoryBarrier(GetVkImage(), GetVkFormat(), oldLayout, defaultLayout_, subresource, flushBarrier);
+}
+
+VkImageLayout VKTexture::GetDefaultVkImageLayout(long bindFlags)
+{
+    /* Storage images must be in GENERAL layout, which also covers sampling them */
+    if ((bindFlags & BindFlags::Storage) != 0)
+        return VK_IMAGE_LAYOUT_GENERAL;
+    if ((bindFlags & BindFlags::Sampled) != 0)
+        return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    if ((bindFlags & BindFlags::ColorAttachment) != 0)
+        return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    if ((bindFlags & BindFlags::DepthStencilAttachment) != 0)
+        return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    if ((bindFlags & (BindFlags::CopySrc | BindFlags::CopyDst)) == BindFlags::CopySrc)
+        return VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 }
 
 

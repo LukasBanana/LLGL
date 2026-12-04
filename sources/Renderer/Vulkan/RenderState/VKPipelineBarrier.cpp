@@ -122,15 +122,14 @@ void VKPipelineBarrier::InitializeBufferMemoryBarrier(VkBufferMemoryBarrier& out
     outBarrier.size                 = VK_WHOLE_SIZE;
 }
 
-//TODO: this is incomplete!
 void VKPipelineBarrier::InitializeImageMemoryBarrier(VkImageMemoryBarrier& outBarrier, VkAccessFlags srcAccess, VkAccessFlags dstAccess)
 {
     outBarrier.sType                            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     outBarrier.pNext                            = nullptr;
     outBarrier.srcAccessMask                    = srcAccess;
     outBarrier.dstAccessMask                    = dstAccess;
-    outBarrier.oldLayout                        = VK_IMAGE_LAYOUT_UNDEFINED; // ???
-    outBarrier.newLayout                        = VK_IMAGE_LAYOUT_UNDEFINED; // ???
+    outBarrier.oldLayout                        = VK_IMAGE_LAYOUT_GENERAL; // Storage images are always in GENERAL layout, see VKTexture::GetDefaultVkImageLayout()
+    outBarrier.newLayout                        = VK_IMAGE_LAYOUT_GENERAL;
     outBarrier.srcQueueFamilyIndex              = VK_QUEUE_FAMILY_IGNORED;
     outBarrier.dstQueueFamilyIndex              = VK_QUEUE_FAMILY_IGNORED;
     outBarrier.image                            = VK_NULL_HANDLE;

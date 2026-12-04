@@ -100,32 +100,19 @@ bool VKRenderTarget::HasMultiSampling() const
     return (sampleCountBits_ > VK_SAMPLE_COUNT_1_BIT);
 }
 
-void VKRenderTarget::OverrideImageLayoutsForRenderPass()
-{
-    for (const AttachmentView& attachmentView : attachmentViews_)
-        attachmentView.texture->OverrideVkImageLayout(attachmentView.layout);
-}
-
 
 /*
  * ======= Private: =======
  */
 
 /*
-The layout an attachment is left in once the render pass ends. An attachment whose texture
-will be sampled has to end in SHADER_READ_ONLY_OPTIMAL, because the next thing to touch it
-is a descriptor that declares that layout.
-
-This is one rule for every attachment - color, depth-stencil, and both kinds of resolve
-target - and it has to be applied identically in two places: the render pass's finalLayout,
-and the layout CreateAttachmentImageView records for the texture. Those are the same
-question asked about the same texture, and answering it differently in the two places is
-what leaves an image's tracked layout out of step with the one it is actually in.
+The layout an attachment is in before and after the render pass. For a texture this is its default layout,
+which every other command and descriptor relies on; anonymous attachments only ever serve as attachments.
 */
 static VkImageLayout GetFinalLayoutForAttachment(bool isDepthStencilFormat, long bindFlags)
 {
-    if ((bindFlags & BindFlags::Sampled) != 0)
-        return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    if (bindFlags != 0)
+        return VKTexture::GetDefaultVkImageLayout(bindFlags);
     else
         return (isDepthStencilFormat ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 }
@@ -325,19 +312,14 @@ VkImageView VKRenderTarget::CreateAttachmentImageView(
         );
     }
 
-    /*
-    Create new image view for MIP-level and array layer range specified in attachment descriptor.
-    The layout recorded here is what BeginRenderPass writes into the texture's tracked layout, so it
-    must be derived the same way as the render pass's finalLayout - see GetFinalLayoutForAttachment.
-    */
-    const VkImageLayout renderPassImageLayout = GetFinalLayoutForAttachment(IsDepthOrStencilFormat(format), textureVK->GetBindFlags());
+    /* Create new image view for MIP-level and array layer range specified in attachment descriptor */
     VKPtr<VkImageView> imageView{ device, vkDestroyImageView };
     {
         textureVK->CreateImageView(device, TextureSubresource{ attachmentDesc.arrayLayer, numLayers, attachmentDesc.mipLevel, 1u }, format, imageView);
     }
-    attachmentViews_.emplace_back(textureVK, renderPassImageLayout, std::move(imageView));
+    attachmentViews_.push_back(std::move(imageView));
 
-    return attachmentViews_.back().imageView.Get();
+    return attachmentViews_.back().Get();
 }
 
 VkImageView VKRenderTarget::CreateColorBuffer(VKDeviceMemoryManager& deviceMemoryMngr, Format format)

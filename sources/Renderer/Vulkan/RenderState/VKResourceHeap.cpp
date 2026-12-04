@@ -312,7 +312,7 @@ void VKResourceHeap::FillWriteDescriptorWithImageView(
     {
         imageInfo->sampler       = VK_NULL_HANDLE;
         imageInfo->imageView     = GetOrCreateImageView(device, *textureVK, desc, imageViewIndex);
-        imageInfo->imageLayout   = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; //TODO: VK_IMAGE_LAYOUT_GENERAL for storage image
+        imageInfo->imageLayout   = textureVK->GetVkImageLayout();
     }
 
     /* Initialize write descriptor */

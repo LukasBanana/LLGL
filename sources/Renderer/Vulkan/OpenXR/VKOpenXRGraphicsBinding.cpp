@@ -436,7 +436,6 @@ bool VKOpenXRGraphicsBinding::EnumerateSwapchainImages(
     /* Runtime images are single-sampled regardless of the requested sample count; with MSAA
        they are the resolve target, not the render target (see OpenXRSession::CreateSwapchain). */
     params.sampleCountBits  = VK_SAMPLE_COUNT_1_BIT;
-    params.initialLayout    = VK_IMAGE_LAYOUT_UNDEFINED;
 
     if (kind == SwapchainKind::DepthStencil)
     {

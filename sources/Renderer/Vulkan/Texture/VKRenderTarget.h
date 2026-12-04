@@ -48,9 +48,6 @@ class VKRenderTarget final : public RenderTarget
         // Returns true if this render target has multi-sampling enabled.
         bool HasMultiSampling() const;
 
-        // Transitions the image layouts for all texture attachments that are specified in this render-target's render-pass.
-        void OverrideImageLayoutsForRenderPass();
-
         // Returns the Vulkan framebuffer object.
         inline VkFramebuffer GetVkFramebuffer() const
         {
@@ -119,37 +116,6 @@ class VKRenderTarget final : public RenderTarget
 
     private:
 
-        struct AttachmentView
-        {
-            inline AttachmentView(VkDevice device) :
-                imageView { device, vkDestroyImageView }
-            {
-            }
-
-            inline AttachmentView(AttachmentView&& rhs) noexcept :
-                texture   { rhs.texture              },
-                layout    { rhs.layout               },
-                imageView { std::move(rhs.imageView) }
-            {
-            }
-
-            inline AttachmentView(VKTexture* texture, VkImageLayout layout, VKPtr<VkImageView>&& imageView) :
-                texture   { texture              },
-                layout    { layout               },
-                imageView { std::move(imageView) }
-            {
-            }
-
-            AttachmentView(const AttachmentView&) = delete;
-            AttachmentView& operator = (const AttachmentView&) = delete;
-
-            VKTexture*          texture     = nullptr;
-            VkImageLayout       layout      = VK_IMAGE_LAYOUT_UNDEFINED;
-            VKPtr<VkImageView>  imageView;
-        };
-
-    private:
-
         using VKColorBufferPtr = std::unique_ptr<VKColorBuffer>;
 
         Extent2D                        resolution_;
@@ -159,7 +125,7 @@ class VKRenderTarget final : public RenderTarget
         VKRenderPass                    defaultRenderPass_;
         VKRenderPass                    secondaryRenderPass_;
 
-        std::vector<AttachmentView>     attachmentViews_;
+        std::vector<VKPtr<VkImageView>> attachmentViews_;
 
         VKDepthStencilBuffer            depthStencilBuffer_;
         VKDepthStencilBuffer            depthStencilResolveBuffer_;                     // Internal depth-stencil resolve target if the render pass resolves depth-stencil without a resolve texture

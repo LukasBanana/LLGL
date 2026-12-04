@@ -128,11 +128,13 @@ class VKCommandContext
             const VkBufferImageCopy&    region
         );
 
+        // Generates MIP-maps for the specified subresource, which must be in 'imageLayout' before and is in it again afterwards.
         void GenerateMips(
             VkImage                     image,
             VkFormat                    format,
             const VkExtent3D&           extent,
-            const TextureSubresource&   subresource
+            const TextureSubresource&   subresource,
+            VkImageLayout               imageLayout
         );
 
     private:

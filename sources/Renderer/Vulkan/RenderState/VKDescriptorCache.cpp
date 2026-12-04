@@ -276,20 +276,6 @@ static bool IsVkDescriptorOfTypeTexture(VkDescriptorType descriptorType)
     }
 }
 
-static VkImageLayout GetShaderReadOptimalImageLayout(VkDescriptorType descriptorType, Format format)
-{
-    if (descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
-        return VK_IMAGE_LAYOUT_GENERAL;
-    #if 0
-    if (IsDepthFormat(format))
-        return VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_STENCIL_ATTACHMENT_OPTIMAL; // VK_VERSION_1_1
-    else if (IsStencilFormat(format))
-        return VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_STENCIL_READ_ONLY_OPTIMAL; // VK_VERSION_1_1
-    else
-    #endif
-        return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-}
-
 void VKDescriptorCache::EmplaceTextureDescriptor(VKTexture& textureVK, const VKLayoutBinding& binding, VKDescriptorSetWriter& setWriter)
 {
     LLGL_ASSERT(
@@ -302,7 +288,7 @@ void VKDescriptorCache::EmplaceTextureDescriptor(VKTexture& textureVK, const VKL
     {
         imageInfo->sampler       = VK_NULL_HANDLE;
         imageInfo->imageView     = textureVK.GetVkImageView();
-        imageInfo->imageLayout   = GetShaderReadOptimalImageLayout(binding.descriptorType, textureVK.GetFormat());
+        imageInfo->imageLayout   = textureVK.GetVkImageLayout();
     }
     VkWriteDescriptorSet* writeDesc = setWriter.NextWriteDescriptor();
     {

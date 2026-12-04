@@ -45,7 +45,6 @@ struct VKExternalImageInfo
     std::uint32_t           numArrayLayers;
     VkSampleCountFlagBits   sampleCountBits;
     VkImageUsageFlags       usageFlags;
-    VkImageLayout           initialLayout;
 };
 
 
@@ -94,20 +93,24 @@ class VKTexture final : public Texture
         // this function call has no effect and GetVkImageView() returns a null handle.
         void CreateInternalImageView(VkDevice device);
 
-        // Transitions this image to the specified new layout and returns the old layout.
-        VkImageLayout TransitionImageLayout(
-            VKCommandContext&           context,
-            VkImageLayout               newLayout,
-            bool                        flushBarrier = false
-        );
-
-        // Transitions the subresources of this image to the specified new layout and returns the old layout.
-        VkImageLayout TransitionImageLayout(
+        // Transitions the subresources of this image from its default layout into the specified layout.
+        void TransitionFromDefaultLayout(
             VKCommandContext&           context,
             VkImageLayout               newLayout,
             const TextureSubresource&   subresource,
             bool                        flushBarrier = false
         );
+
+        // Transitions the subresources of this image from the specified layout back into its default layout.
+        void TransitionToDefaultLayout(
+            VKCommandContext&           context,
+            VkImageLayout               oldLayout,
+            const TextureSubresource&   subresource,
+            bool                        flushBarrier = false
+        );
+
+        // Returns the layout an image with the specified bind flags is in outside of any command.
+        static VkImageLayout GetDefaultVkImageLayout(long bindFlags);
 
         // Returns the Vulkan image object.
         inline VkImage GetVkImage() const
@@ -115,10 +118,10 @@ class VKTexture final : public Texture
             return image_.GetVkImage();
         }
 
-        // Returns the native VkImageLayout state of this image.
+        // Returns the layout this image is in outside of any command.
         inline VkImageLayout GetVkImageLayout() const
         {
-            return image_.GetVkImageLayout();
+            return defaultLayout_;
         }
 
         // Returns the internal Vulkan image view object (created with 'CreateInternalImageView').
@@ -169,13 +172,6 @@ class VKTexture final : public Texture
             return image_.GetMemoryRegion();
         }
 
-        // Overrides the image layout. This is not called a setter to indicate that this should only be called
-        // by classes that need to override this value, such as VKRenderTarget.
-        inline void OverrideVkImageLayout(VkImageLayout layout)
-        {
-            image_.OverrideVkImageLayout(layout);
-        }
-
     private:
 
         void CreateImage(VkDevice device, const TextureDescriptor& desc);
@@ -192,6 +188,7 @@ class VKTexture final : public Texture
         std::uint32_t           numArrayLayers_     = 0;
         VkSampleCountFlagBits   sampleCountBits_    = VK_SAMPLE_COUNT_1_BIT;
         VkImageUsageFlags       usageFlags_         = 0;
+        const VkImageLayout     defaultLayout_      = VK_IMAGE_LAYOUT_UNDEFINED;
         const VKSwizzleFormat   swizzleFormat_      = VKSwizzleFormat::RGBA;
 
 };

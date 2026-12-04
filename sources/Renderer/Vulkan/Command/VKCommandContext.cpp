@@ -96,6 +96,53 @@ void VKCommandContext::BufferMemoryBarrier(
         FlushBarriers();
 }
 
+// Returns the pipeline stages and memory accesses that must be synchronized for an image in the specified layout.
+static void GetVkImageLayoutSyncScope(
+    VkImageLayout           layout,
+    bool                    isDstScope,
+    VkPipelineStageFlags&   outStageMask,
+    VkAccessFlags&          outAccessMask)
+{
+    switch (layout)
+    {
+        case VK_IMAGE_LAYOUT_GENERAL:
+            outStageMask    = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+            outAccessMask   = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+            break;
+
+        case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+            outStageMask    = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+            outAccessMask   = (isDstScope ? VK_ACCESS_SHADER_READ_BIT : 0);
+            break;
+
+        case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
+            outStageMask    = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            outAccessMask   = (isDstScope ? VK_ACCESS_TRANSFER_READ_BIT : 0);
+            break;
+
+        case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
+            outStageMask    = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            outAccessMask   = VK_ACCESS_TRANSFER_WRITE_BIT;
+            break;
+
+        case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+            outStageMask    = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            outAccessMask   = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | (isDstScope ? VK_ACCESS_COLOR_ATTACHMENT_READ_BIT : 0);
+            break;
+
+        case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
+            outStageMask    = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            outAccessMask   = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | (isDstScope ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT : 0);
+            break;
+
+        default:
+            /* UNDEFINED and PRESENT_SRC_KHR: contents are discarded or synchronized with semaphores */
+            outStageMask    = (isDstScope ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
+            outAccessMask   = 0;
+            break;
+    }
+}
+
 void VKCommandContext::ImageMemoryBarrier(
     VkImage                     image,
     VkFormat                    format,
@@ -107,11 +154,16 @@ void VKCommandContext::ImageMemoryBarrier(
     if (numImageBarriers_ == maxNumBarriers)
         FlushBarriers();
 
+    VkPipelineStageFlags srcStageMask = 0, dstStageMask = 0;
+    VkAccessFlags srcAccessMask = 0, dstAccessMask = 0;
+    GetVkImageLayoutSyncScope(oldLayout, /*isDstScope:*/ false, srcStageMask, srcAccessMask);
+    GetVkImageLayoutSyncScope(newLayout, /*isDstScope:*/ true, dstStageMask, dstAccessMask);
+
     /* Initialize image memory barrier descriptor */
     VkImageMemoryBarrier& barrier = imageBarriers_[numImageBarriers_++];
     {
-        barrier.srcAccessMask                   = 0;
-        barrier.dstAccessMask                   = 0;
+        barrier.srcAccessMask                   = srcAccessMask;
+        barrier.dstAccessMask                   = dstAccessMask;
         barrier.oldLayout                       = oldLayout;
         barrier.newLayout                       = newLayout;
         barrier.image                           = image;
@@ -120,47 +172,6 @@ void VKCommandContext::ImageMemoryBarrier(
         barrier.subresourceRange.levelCount     = subresource.numMipLevels;
         barrier.subresourceRange.baseArrayLayer = subresource.baseArrayLayer;
         barrier.subresourceRange.layerCount     = subresource.numArrayLayers;
-    }
-
-    /* Initialize pipeline state flags */
-    VkPipelineStageFlags srcStageMask = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-    VkPipelineStageFlags dstStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
-
-    switch (oldLayout)
-    {
-        case VK_IMAGE_LAYOUT_UNDEFINED:
-            barrier.srcAccessMask = 0;
-            srcStageMask = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-            break;
-
-        case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
-            barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            srcStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
-            break;
-
-        case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
-            barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-            srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-            break;
-
-        default:
-            break;
-    }
-
-    switch (newLayout)
-    {
-        case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
-            barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
-            break;
-
-        case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
-            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-            dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-            break;
-
-        default:
-            break;
     }
 
     srcStageMask_ |= srcStageMask;
@@ -215,8 +226,11 @@ void VKCommandContext::CopyTexture(
     VKTexture&          dstTexture,
     const VkImageCopy&  region)
 {
-    VkImageLayout oldSrcTextureLayout = srcTexture.TransitionImageLayout(*this, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    VkImageLayout oldDstTextureLayout = dstTexture.TransitionImageLayout(*this, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true);
+    const TextureSubresource srcSubresource{ region.srcSubresource.baseArrayLayer, region.srcSubresource.layerCount, region.srcSubresource.mipLevel, 1u };
+    const TextureSubresource dstSubresource{ region.dstSubresource.baseArrayLayer, region.dstSubresource.layerCount, region.dstSubresource.mipLevel, 1u };
+
+    srcTexture.TransitionFromDefaultLayout(*this, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, srcSubresource);
+    dstTexture.TransitionFromDefaultLayout(*this, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, dstSubresource, true);
 
     vkCmdCopyImage(
         commandBuffer_,
@@ -228,8 +242,8 @@ void VKCommandContext::CopyTexture(
         &region
     );
 
-    srcTexture.TransitionImageLayout(*this, oldSrcTextureLayout);
-    dstTexture.TransitionImageLayout(*this, oldDstTextureLayout, true);
+    srcTexture.TransitionToDefaultLayout(*this, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, srcSubresource);
+    dstTexture.TransitionToDefaultLayout(*this, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, dstSubresource, true);
 }
 
 void VKCommandContext::CopyImage(
@@ -428,12 +442,13 @@ void VKCommandContext::GenerateMips(
     VkImage                     image,
     VkFormat                    format,
     const VkExtent3D&           extent,
-    const TextureSubresource&   subresource)
+    const TextureSubresource&   subresource,
+    VkImageLayout               imageLayout)
 {
     ImageMemoryBarrier(
         image,
         format,
-        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        imageLayout,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         subresource,
         true
@@ -517,38 +532,17 @@ void VKCommandContext::GenerateMips(
                 VK_FILTER_LINEAR
             );
 
-            /* Transition previous MIP level back to VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL */
-            barrier.srcAccessMask   = VK_ACCESS_TRANSFER_READ_BIT;
-            barrier.dstAccessMask   = VK_ACCESS_SHADER_READ_BIT;
-            barrier.oldLayout       = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-            barrier.newLayout       = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-            vkCmdPipelineBarrier(
-                commandBuffer_,
-                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
-                0, nullptr,
-                0, nullptr,
-                1, &barrier
-            );
+            /* Transition previous MIP level back to the image's default layout */
+            const TextureSubresource srcMipSubresource{ subresource.baseArrayLayer + arrayLayer, 1u, subresource.baseMipLevel + mipLevel - 1, 1u };
+            ImageMemoryBarrier(image, format, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, imageLayout, srcMipSubresource, true);
 
             /* Reduce image extent to next MIP level */
             currExtent = nextExtent;
         }
 
-        /* Transition last MIP level back to VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL */
-        barrier.srcAccessMask                   = VK_ACCESS_TRANSFER_WRITE_BIT;
-        barrier.dstAccessMask                   = VK_ACCESS_SHADER_READ_BIT;
-        barrier.oldLayout                       = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        barrier.newLayout                       = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        barrier.subresourceRange.baseMipLevel   = subresource.numMipLevels - 1;
-
-        vkCmdPipelineBarrier(
-            commandBuffer_,
-            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
-            0, nullptr,
-            0, nullptr,
-            1, &barrier
-        );
+        /* Transition last MIP level back to the image's default layout */
+        const TextureSubresource lastMipSubresource{ subresource.baseArrayLayer + arrayLayer, 1u, subresource.baseMipLevel + subresource.numMipLevels - 1, 1u };
+        ImageMemoryBarrier(image, format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, imageLayout, lastMipSubresource, true);
     }
 }
 

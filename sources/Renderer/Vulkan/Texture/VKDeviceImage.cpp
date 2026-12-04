@@ -8,7 +8,6 @@
 #include "VKDeviceImage.h"
 #include "../Memory/VKDeviceMemory.h"
 #include "../Memory/VKDeviceMemoryManager.h"
-#include "../Command/VKCommandContext.h"
 #include "../VKCore.h"
 #include "../../../Core/Exception.h"
 #include "../../../Core/PrintfUtils.h"
@@ -25,7 +24,6 @@ VKDeviceImage::VKDeviceImage(VkDevice device) :
 
 VKDeviceImage::VKDeviceImage(VKDeviceImage&& rhs) :
     image_              { std::move(rhs.image_)   },
-    layout_             { rhs.layout_             },
     memoryRequirements_ { rhs.memoryRequirements_ },
     memoryRegion_       { rhs.memoryRegion_       }
 {
@@ -34,7 +32,6 @@ VKDeviceImage::VKDeviceImage(VKDeviceImage&& rhs) :
 VKDeviceImage& VKDeviceImage::operator = (VKDeviceImage&& rhs)
 {
     image_              = std::move(rhs.image_);
-    layout_             = rhs.layout_;
     memoryRequirements_ = rhs.memoryRequirements_;
     memoryRegion_       = rhs.memoryRegion_;
     return *this;
@@ -138,12 +135,11 @@ void VKDeviceImage::CreateVkImage(
     VKThrowIfCreateFailed(result, "VkImage");
 }
 
-void VKDeviceImage::TakeVkImageOwnership(VkImage externalImage, VkImageLayout initialLayout)
+void VKDeviceImage::TakeVkImageOwnership(VkImage externalImage)
 {
     // Replace the deleter-bound smart pointer with a weak reference - this object will not
     // destroy the externally-owned image. Used for adopting swap-chain or XR-runtime owned images.
     image_ = VKPtr<VkImage>{ externalImage };
-    layout_ = initialLayout;
     memoryRegion_ = nullptr;
     memoryRequirements_ = {};
 }
@@ -185,22 +181,6 @@ void VKDeviceImage::CreateVkImageView(
     VkResult result = vkCreateImageView(device, &createInfo, nullptr, outImageView.ReleaseAndGetAddressOf());
     VKThrowIfCreateFailed(result, "VkImageView");
 }
-
-VkImageLayout VKDeviceImage::TransitionImageLayout(
-    VKCommandContext&           context,
-    VkFormat                    format,
-    VkImageLayout               newLayout,
-    const TextureSubresource&   subresource)
-{
-    VkImageLayout oldLayout = layout_;
-    if (newLayout != oldLayout)
-    {
-        context.ImageMemoryBarrier(image_, format, oldLayout, newLayout, subresource);
-        layout_ = newLayout;
-    }
-    return (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED ? layout_ : oldLayout);
-}
-
 
 } // /namespace LLGL
 
