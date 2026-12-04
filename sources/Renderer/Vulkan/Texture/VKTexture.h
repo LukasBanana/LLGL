@@ -73,7 +73,8 @@ class VKTexture final : public Texture
 
     public:
 
-        // Creates an additional texture view of the specified texture range and uses the same format as this texture object.
+        // Creates an additional texture view of the specified texture range for use as a framebuffer attachment.
+        // Depth-stencil formats include all aspects of the format.
         void CreateImageView(
             VkDevice                    device,
             const TextureSubresource&   subresource,

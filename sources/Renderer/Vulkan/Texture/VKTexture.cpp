@@ -274,7 +274,8 @@ void VKTexture::CreateImageView(
     const VkFormat viewVkFormat = VKTypes::Map(format);
     VkImageSubresourceRange subresourceRange;
     {
-        subresourceRange.aspectMask     = VKImageUtils::GetExclusiveVkImageAspect(viewVkFormat); //TODO: allow stencil-component to be selected
+        /* Depth-stencil attachments need both aspects, otherwise the render pass never transitions the stencil aspect */
+        subresourceRange.aspectMask     = VKImageUtils::GetInclusiveVkImageAspect(viewVkFormat);
         subresourceRange.baseMipLevel   = subresource.baseMipLevel;
         subresourceRange.levelCount     = subresource.numMipLevels;
         subresourceRange.baseArrayLayer = subresource.baseArrayLayer;

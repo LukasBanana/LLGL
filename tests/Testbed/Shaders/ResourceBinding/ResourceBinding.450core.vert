@@ -30,6 +30,7 @@ layout(location = 0) out vec2 vTexCoord;
 out gl_PerVertex
 {
     vec4 gl_Position;
+    float gl_PointSize;
 };
 #endif
 
@@ -43,6 +44,11 @@ void main()
 
 	gl_Position = vec4(0.0, 0.0, 0.0, 1.0); //vec4(id == 2 ? 3.0 : -1.0, id == 0 ? 3.0 : -1.0, 1.0, 1.0);
 	vTexCoord = vec2(0.0, 0.0); //gl_Position.xy * 0.5 + 0.5;
+
+    #if ENABLE_SPIRV
+    // Vulkan requires PointSize to be written for point-list topology
+    gl_PointSize = 1.0;
+    #endif
 
     outBufferA_arr[id] = (inBufferA_arr[id] + inBufferB_arr[id]) * 3;
 }

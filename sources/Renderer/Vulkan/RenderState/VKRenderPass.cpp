@@ -451,10 +451,15 @@ void VKRenderPass::CreateVkRenderPassWithDescriptors(
         depthStencilResolveAttachmentRef.layout     = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         sanitizedAttachmentDescs.push_back(attachmentDescs[numAttachments + numColorAttachments]);
     }
+    /* A resolve mode for an aspect the format does not have is ignored, so it does not count as resolving */
+    const Format depthStencilFormat = (hasDepthStencil ? VKTypes::Unmap(attachmentDescs[numColorAttachments].format) : Format::Undefined);
     const bool resolvesDepthStencil =
     (
         hasDepthStencilResolveAttachment &&
-        (GetDepthResolveMode() != ResolveMode::Disabled || GetStencilResolveMode() != ResolveMode::Disabled)
+        (
+            (IsDepthFormat(depthStencilFormat)   && GetDepthResolveMode()   != ResolveMode::Disabled) ||
+            (IsStencilFormat(depthStencilFormat) && GetStencilResolveMode() != ResolveMode::Disabled)
+        )
     );
 
     /* Initialize sub-pass descriptor */
