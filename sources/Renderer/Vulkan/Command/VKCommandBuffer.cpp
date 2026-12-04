@@ -1584,7 +1584,6 @@ void VKCommandBuffer::ConvertRenderPassClearValues(
 
     std::uint64_t   clearValuesMask     = renderPass.GetClearValuesMask();
     std::uint8_t    depthStencilIndex   = renderPass.GetDepthStencilIndex();
-    const bool      hasMultiSampling    = (renderPass.GetSampleCountBits() > VK_SAMPLE_COUNT_1_BIT);
 
     const VkClearColorValue         defaultClearColor           = { { 0.0f, 0.0f, 0.0f, 0.0f } };
     const VkClearDepthStencilValue  defaultClearDepthStencil    = { 1.0f, 0 };
@@ -1618,9 +1617,6 @@ void VKCommandBuffer::ConvertRenderPassClearValues(
             }
         }
     }
-
-    if (hasMultiSampling)
-        dstClearValuesCount += renderPass.GetNumColorAttachments();
 }
 
 void VKCommandBuffer::PauseRenderPass()

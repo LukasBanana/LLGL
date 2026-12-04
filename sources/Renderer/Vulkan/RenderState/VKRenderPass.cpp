@@ -389,7 +389,8 @@ void VKRenderPass::CreateVkRenderPassWithDescriptors(
 
     for_range(i, numAttachments)
     {
-        if (attachmentDescs[i].loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR)
+        if (attachmentDescs[i].loadOp        == VK_ATTACHMENT_LOAD_OP_CLEAR ||
+            attachmentDescs[i].stencilLoadOp == VK_ATTACHMENT_LOAD_OP_CLEAR)
         {
             clearValuesMask_ |= (0x1ull << i);
             numClearValues_ = std::max(numClearValues_, static_cast<std::uint8_t>(i + 1));
