@@ -747,6 +747,8 @@ void VKCommandBuffer::BeginRenderPass(
 {
     LLGL_ASSERT(!IsSecondaryCmdBuffer());
 
+    bool hasDepthStencilResolveTarget = false;
+
     if (LLGL::IsInstanceOf<SwapChain>(renderTarget))
     {
         /* Get Vulkan swap-chain object */
@@ -776,6 +778,7 @@ void VKCommandBuffer::BeginRenderPass(
         numColorAttachments_            = renderTargetVK.GetNumColorAttachments();
         hasDepthAttachment_             = renderTargetVK.HasDepthAttachment();
         hasStencilAttachment_           = renderTargetVK.HasStencilAttachment();
+        hasDepthStencilResolveTarget    = renderTargetVK.HasDepthStencilResolveTarget();
 
         renderTargetVK.OverrideImageLayoutsForRenderPass();
     }
@@ -791,6 +794,10 @@ void VKCommandBuffer::BeginRenderPass(
     {
         /* Get native VkRenderPass object */
         auto* renderPassVK = LLGL_CAST(const VKRenderPass*, renderPass);
+        LLGL_ASSERT(
+            renderPassVK->HasDepthStencilResolve() == hasDepthStencilResolveTarget,
+            "render pass and render target mismatch in depth-stencil resolve attachment"
+        );
         renderPass_ = renderPassVK->GetVkRenderPass();
         ConvertRenderPassClearValues(*renderPassVK, numClearValuesVK, clearValuesVK, numClearValues, clearValues);
     }

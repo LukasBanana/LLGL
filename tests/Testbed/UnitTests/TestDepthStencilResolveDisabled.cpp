@@ -14,11 +14,10 @@
 
 
 /*
-Verifies that ResolveMode::Disabled for the depth attachment leaves RenderTargetDescriptor::depthStencilResolveAttachment
-untouched at the end of a multi-sampled render pass, and that the default render pass resolves the same depth as an
-explicit ResolveMode::Optimal render pass.
+Verifies that the default render pass of a multi-sampled render target resolves the same depth
+as an explicit ResolveMode::Optimal render pass.
 
-The resolve target is first cleared to a sentinel value via a separate single-sampled render target.
+A render target with a depth-stencil resolve attachment cannot be used with a render pass that disables the depth-stencil resolve.
 Skipped on devices without RenderingFeatures::hasDepthStencilResolve.
 */
 DEF_TEST( DepthStencilResolveDisabled )
@@ -89,14 +88,6 @@ DEF_TEST( DepthStencilResolveDisabled )
     }
     CREATE_RENDER_TARGET(msTarget, msTargetDesc, "dsResolveDisabled.msTarget");
 
-    /* Single-sampled target to clear the resolve destination with a sentinel value */
-    RenderTargetDescriptor sentinelTargetDesc;
-    {
-        sentinelTargetDesc.resolution               = resolution;
-        sentinelTargetDesc.depthStencilAttachment   = resolveDepthTex;
-    }
-    CREATE_RENDER_TARGET(sentinelTarget, sentinelTargetDesc, "dsResolveDisabled.sentinelTarget");
-
     RenderPassDescriptor optimalPassDesc;
     {
         optimalPassDesc.samples                         = numSamples;
@@ -108,13 +99,6 @@ DEF_TEST( DepthStencilResolveDisabled )
         optimalPassDesc.depthAttachment.resolveMode     = ResolveMode::Optimal;
     }
     RenderPass* optimalPass = renderer->CreateRenderPass(optimalPassDesc);
-
-    RenderPassDescriptor disabledPassDesc = optimalPassDesc;
-    {
-        disabledPassDesc.colorAttachments[0].resolveMode    = ResolveMode::Disabled;
-        disabledPassDesc.depthAttachment.resolveMode        = ResolveMode::Disabled;
-    }
-    RenderPass* disabledPass = renderer->CreateRenderPass(disabledPassDesc);
 
     /* Depth-only rasterization of a rotated cube, as in TestDepthStencilResolve */
     GraphicsPipelineDescriptor psoDesc;
@@ -181,48 +165,12 @@ DEF_TEST( DepthStencilResolveDisabled )
         renderer->ReadTexture(*resolveDepthTex, TextureRegion{ Offset3D{}, extent3D }, dstView);
     };
 
-    auto IsDepthConstant = [](const std::vector<float>& depth, float value) -> bool
-    {
-        for (float d : depth)
-        {
-            if (std::abs(d - value) > 0.001f)
-                return false;
-        }
-        return true;
-    };
-
     TestResult result = TestResult::Passed;
 
     /* Resolve with explicit Optimal mode as reference */
     std::vector<float> optimalDepth, resolvedDepth;
     DrawScene("OptimalDepthResolve", optimalPass);
     ReadDepth(optimalDepth);
-
-    /* Initialize resolve destination with sentinel value */
-    ClearValue sentinel;
-    sentinel.depth = 0.25f;
-    BEGIN();
-    {
-        cmdBuffer->BeginRenderPass(*sentinelTarget);
-        cmdBuffer->Clear(ClearFlags::Depth, sentinel);
-        cmdBuffer->EndRenderPass();
-    }
-    END();
-    ReadDepth(resolvedDepth);
-    if (!IsDepthConstant(resolvedDepth, sentinel.depth))
-    {
-        Log::Errorf("DepthStencilResolveDisabled: failed to initialize the resolve destination\n");
-        result = TestResult::FailedMismatch;
-    }
-
-    /* Disabled resolve must preserve the sentinel value */
-    DrawScene("DisabledDepthResolve", disabledPass);
-    ReadDepth(resolvedDepth);
-    if (!IsDepthConstant(resolvedDepth, sentinel.depth))
-    {
-        Log::Errorf("DepthStencilResolveDisabled: disabled resolve modified the destination\n");
-        result = TestResult::FailedMismatch;
-    }
 
     /* Default render pass must resolve the same as explicit Optimal mode */
     DrawScene("DefaultDepthResolve", nullptr);
@@ -239,9 +187,7 @@ DEF_TEST( DepthStencilResolveDisabled )
 
     /* Cleanup */
     renderer->Release(*msPSO);
-    renderer->Release(*disabledPass);
     renderer->Release(*optimalPass);
-    renderer->Release(*sentinelTarget);
     renderer->Release(*msTarget);
     renderer->Release(*resolveDepthTex);
     renderer->Release(*resolveColorTex);

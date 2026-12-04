@@ -4544,8 +4544,8 @@ namespace LLGL
             public AttachmentFormatDescriptor colorAttachments5;
             public AttachmentFormatDescriptor colorAttachments6;
             public AttachmentFormatDescriptor colorAttachments7;
-            public AttachmentFormatDescriptor depthAttachment;
-            public AttachmentFormatDescriptor stencilAttachment;
+            public AttachmentFormatDescriptor depthAttachment;   /* = ResolveMode.Disabled */
+            public AttachmentFormatDescriptor stencilAttachment; /* = ResolveMode.Disabled */
             public int                        samples;           /* = 1 */
             public int                        views;             /* = 1 */
         }

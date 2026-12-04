@@ -121,6 +121,12 @@ struct AttachmentFormatDescriptor
 {
     AttachmentFormatDescriptor() = default;
 
+    //! Constructor to initialize only the resolve mode.
+    inline AttachmentFormatDescriptor(const ResolveMode resolveMode) :
+        resolveMode { resolveMode }
+    {
+    }
+
     //! Constructor to initialize the format and optionally the load and store operations.
     inline AttachmentFormatDescriptor(
         const Format            format,
@@ -161,9 +167,7 @@ struct AttachmentFormatDescriptor
 
     /**
     \brief Specifies the mode with which multi-sampled attachments will be resolved into their single-sampled attachments. By default ResolveMode::Optimal.
-    \remarks This field is ignored if:
-    - The render-pass has a sample count that is \e not greater than 1.
-    - The respective resolve attachment in the render-target does \e not have a texture assigned.
+    \remarks This field is ignored if the render-pass has a sample count that is \e not greater than 1.
     \see RenderPassDescriptor::samples
     \see RenderTargetDescriptor::resolveAttachments
     \see RenderTargetDescriptor::depthStencilResolveAttachment
@@ -203,16 +207,18 @@ struct RenderPassDescriptor
     /**
     \brief Specifies the depth attachment used within the render pass.
     \remarks The depth and stencil attachments \b must have the same format unless one of them is Format::Undefined.
-    They are listed separated here to specify independent load and store operations as well as resolve modes.
+    They are listed separately here to specify independent load and store operations as well as resolve modes.
+    \remarks The resolve mode of the depth attachment is disabled by default.
     */
-    AttachmentFormatDescriptor  depthAttachment;
+    AttachmentFormatDescriptor  depthAttachment     = ResolveMode::Disabled;
 
     /**
     \brief Specifies the stencil attachment used within the render pass.
     \remarks The depth and stencil attachments \b must have the same format unless one of them is Format::Undefined.
-    They are listed separated here to specify independent load and store operations as well as resolve modes.
+    They are listed separately here to specify independent load and store operations as well as resolve modes.
+    \remarks The resolve mode of the stencil attachment is disabled by default.
     */
-    AttachmentFormatDescriptor  stencilAttachment;
+    AttachmentFormatDescriptor  stencilAttachment   = ResolveMode::Disabled;
 
     /**
     \brief Specifies the number of samples for the respective render target attachment. By default 1.

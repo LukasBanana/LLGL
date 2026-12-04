@@ -369,6 +369,7 @@ void VKRenderPass::CreateVkRenderPassWithDescriptors(
     numViews_               = (numViews > 1 ? numViews : 1);
     depthResolveMode_       = depthResolveMode;
     stencilResolveMode_     = stencilResolveMode;
+    hasDepthStencilResolve_ = hasDepthStencilResolve;
 
     /* Build bitmask for clear values: least significant bit (LSB) is used for the first attachment */
     clearValuesMask_ = 0;

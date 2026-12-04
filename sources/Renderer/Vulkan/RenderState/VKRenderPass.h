@@ -64,6 +64,12 @@ class VKRenderPass final : public RenderPass
             return renderPass_;
         }
 
+        // Returns true if this render pass has a depth-stencil resolve attachment.
+        inline bool HasDepthStencilResolve() const
+        {
+            return hasDepthStencilResolve_;
+        }
+
         /*
         Returns the bitmask for all attachments that require a clear value.
         the least significant bit specifies whether the first attachment has a clear value or not.
@@ -124,6 +130,7 @@ class VKRenderPass final : public RenderPass
     private:
 
         VKPtr<VkRenderPass>     renderPass_;
+        bool                    hasDepthStencilResolve_ = false;
 
         std::uint64_t           clearValuesMask_        = 0;
         std::uint8_t            depthStencilIndex_      = 0xFFu;

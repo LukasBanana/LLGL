@@ -1607,8 +1607,8 @@ type BlendDescriptor struct {
 type RenderPassDescriptor struct {
     DebugName         string                        /* = "" */
     ColorAttachments  [8]AttachmentFormatDescriptor
-    DepthAttachment   AttachmentFormatDescriptor
-    StencilAttachment AttachmentFormatDescriptor
+    DepthAttachment   AttachmentFormatDescriptor    /* = ResolveModeDisabled */
+    StencilAttachment AttachmentFormatDescriptor    /* = ResolveModeDisabled */
     Samples           uint32                        /* = 1 */
     Views             uint32                        /* = 1 */
 }

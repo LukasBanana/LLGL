@@ -37,9 +37,12 @@ VKRenderTarget::VKRenderTarget(
     defaultRenderPass_   { device                                     },
     secondaryRenderPass_ { device                                     },
     depthStencilBuffer_  { device                                     },
+    depthStencilResolveBuffer_ { device                               },
     numColorAttachments_ { NumActiveColorAttachments(desc)            },
     sampleCountBits_     { VKTypes::ToVkSampleCountBits(desc.samples) }
 {
+    hasDepthStencilResolve_ = HasDepthStencilResolve(desc);
+
     if (desc.renderPass)
     {
         /* Get render pass from descriptor; multiview view count comes from that render pass's view mask */
@@ -176,7 +179,10 @@ bool VKRenderTarget::HasDepthStencilResolve(const RenderTargetDescriptor& desc) 
     (
         HasMultiSampling()                                      &&
         IsAttachmentEnabled(desc.depthStencilAttachment)        &&
-        desc.depthStencilResolveAttachment.texture != nullptr
+        (
+            desc.depthStencilResolveAttachment.texture != nullptr ||
+            (desc.renderPass != nullptr && LLGL_CAST(const VKRenderPass*, desc.renderPass)->HasDepthStencilResolve())
+        )
     );
 }
 
@@ -248,10 +254,13 @@ void VKRenderTarget::CreateRenderPass(
         if (renderPass_ != nullptr)
             renderPass_->ValidateDepthStencilResolveModes(physicalDevice.GetProperties(), GetAttachmentFormat(desc.depthStencilAttachment));
 
-        const AttachmentDescriptor& depthStencilResolveAttachment = desc.depthStencilResolveAttachment;
+        /* Without a resolve texture, the internal resolve target takes the format of the multi-sampled depth-stencil attachment */
+        const bool hasResolveTexture = (desc.depthStencilResolveAttachment.texture != nullptr);
+        const AttachmentDescriptor& depthStencilResolveAttachment = (hasResolveTexture ? desc.depthStencilResolveAttachment : desc.depthStencilAttachment);
         VkFormat format = GetDepthStencilVkFormat(GetAttachmentFormat(depthStencilResolveAttachment));
+        const long bindFlags = (hasResolveTexture ? GetAttachmentBindFlags(depthStencilResolveAttachment) : 0);
 
-        InitVkAttachmentDesc(attachmentDescs[numTargetAttachments + numColorAttachments_], format, GetAttachmentBindFlags(depthStencilResolveAttachment), VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+        InitVkAttachmentDesc(attachmentDescs[numTargetAttachments + numColorAttachments_], format, bindFlags, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE);
 
         if (desc.depthStencilAttachment.texture == nullptr)
         {
@@ -426,9 +435,19 @@ void VKRenderTarget::CreateFramebuffer(
     if (hasDepthStencilResolve)
     {
         const AttachmentDescriptor& depthStencilResolveAttachment = desc.depthStencilResolveAttachment;
-        auto* textureVK = LLGL_CAST(VKTexture*, depthStencilResolveAttachment.texture);
-        const Format resolveFormat = GetAttachmentFormat(depthStencilResolveAttachment);
-        attachmentImageViews[attachmentCount++] = CreateAttachmentImageView(device, textureVK, resolveFormat, depthStencilResolveAttachment);
+        if (depthStencilResolveAttachment.texture != nullptr)
+        {
+            auto* textureVK = LLGL_CAST(VKTexture*, depthStencilResolveAttachment.texture);
+            const Format resolveFormat = GetAttachmentFormat(depthStencilResolveAttachment);
+            attachmentImageViews[attachmentCount++] = CreateAttachmentImageView(device, textureVK, resolveFormat, depthStencilResolveAttachment);
+        }
+        else
+        {
+            LLGL_ASSERT(numViews_ == 1, "multiview render target requires a texture for the depth-stencil resolve attachment");
+            const VkFormat resolveFormat = GetDepthStencilVkFormat(depthStencilFormat_);
+            depthStencilResolveBuffer_.Create(deviceMemoryMngr, GetResolution(), resolveFormat, VK_SAMPLE_COUNT_1_BIT);
+            attachmentImageViews[attachmentCount++] = depthStencilResolveBuffer_.GetVkImageView();
+        }
     }
 
     #if VK_KHR_imageless_framebuffer

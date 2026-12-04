@@ -63,6 +63,12 @@ class VKRenderTarget final : public RenderTarget
             return renderPass_->GetVkRenderPass();
         }
 
+        // Returns true if this render target has a depth-stencil resolve target.
+        inline bool HasDepthStencilResolveTarget() const
+        {
+            return hasDepthStencilResolve_;
+        }
+
         // Returns the secondary Vulkan render pass object.
         inline VkRenderPass GetSecondaryVkRenderPass() const
         {
@@ -156,12 +162,14 @@ class VKRenderTarget final : public RenderTarget
         std::vector<AttachmentView>     attachmentViews_;
 
         VKDepthStencilBuffer            depthStencilBuffer_;
+        VKDepthStencilBuffer            depthStencilResolveBuffer_;                     // Internal depth-stencil resolve target if the render pass resolves depth-stencil without a resolve texture
         Format                          depthStencilFormat_     = Format::Undefined;    // Format either from internal depth-stencil buffer or attachmed texture.
         std::vector<VKColorBufferPtr>   colorBuffers_;                                  // Internal color buffers for multi-sampling
 
         std::uint32_t                   numColorAttachments_    = 0;
         VkSampleCountFlagBits           sampleCountBits_        = VK_SAMPLE_COUNT_1_BIT;
         std::uint32_t                   numViews_               = 1;    // Number of views for multiview rendering (from the render pass), or 1.
+        bool                            hasDepthStencilResolve_ = false;
 
 };
 

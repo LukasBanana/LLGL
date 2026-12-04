@@ -459,13 +459,13 @@ void VKSwapChain::CreateRenderPass(VKRenderPass& renderPass, AttachmentLoadOp lo
         /* Specify single color attachment */
         renderPassDesc.colorAttachments[0] = AttachmentFormatDescriptor{ GetColorFormat(), loadOp, storeOp };
 
-        /* Specify depth-stencil attachment */
+        /* Specify depth-stencil attachment; swap-chains have no depth-stencil resolve target */
         const Format depthStencilFormat = GetDepthStencilFormat();
 
         if (IsDepthFormat(depthStencilFormat))
-            renderPassDesc.depthAttachment = AttachmentFormatDescriptor{ depthStencilFormat, loadOp, storeOp };
+            renderPassDesc.depthAttachment = AttachmentFormatDescriptor{ depthStencilFormat, loadOp, storeOp, ResolveMode::Disabled };
         if (IsStencilFormat(depthStencilFormat))
-            renderPassDesc.stencilAttachment = AttachmentFormatDescriptor{ depthStencilFormat, loadOp, storeOp };
+            renderPassDesc.stencilAttachment = AttachmentFormatDescriptor{ depthStencilFormat, loadOp, storeOp, ResolveMode::Disabled };
     }
     renderPass.CreateVkRenderPass(device_, renderPassDesc);
 }

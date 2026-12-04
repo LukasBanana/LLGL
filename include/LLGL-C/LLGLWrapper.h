@@ -1810,8 +1810,8 @@ typedef struct LLGLRenderPassDescriptor
 {
     const char*                    debugName;           /* = NULL */
     LLGLAttachmentFormatDescriptor colorAttachments[8];
-    LLGLAttachmentFormatDescriptor depthAttachment;
-    LLGLAttachmentFormatDescriptor stencilAttachment;
+    LLGLAttachmentFormatDescriptor depthAttachment;     /* = LLGLResolveModeDisabled */
+    LLGLAttachmentFormatDescriptor stencilAttachment;   /* = LLGLResolveModeDisabled */
     uint32_t                       samples;             /* = 1 */
     uint32_t                       views;               /* = 1 */
 }
