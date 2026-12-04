@@ -114,6 +114,20 @@ class VKCommandBuffer final : public CommandBufferTier1
         void FlushDescriptorCache();
         void SubmitAutoPipelineBarrier();
 
+        // Records a global memory barrier; pauses the render pass if necessary since barriers are not allowed inside a render pass.
+        void SubmitMemoryBarrier(
+            VkAccessFlags           srcAccessMask,
+            VkAccessFlags           dstAccessMask,
+            VkPipelineStageFlags    srcStageMask,
+            VkPipelineStageFlags    dstStageMask
+        );
+
+        // Returns true if a barrier can be recorded now, i.e. outside a render pass or by pausing the current one.
+        bool CanSubmitBarrier() const;
+
+        void FlushPendingStorageWriteBarrier(VkPipelineStageFlags dstStageMask);
+        void FlushPendingStreamOutputBarrier();
+
         // Acquires the next native VkCommandBuffer object.
         void AcquireNextBuffer();
 
@@ -192,6 +206,10 @@ class VKCommandBuffer final : public CommandBufferTier1
         const VKLayoutBindingTable*     boundBindingTable_                              = nullptr;
         VKPipelineState*                boundPipelineState_                             = nullptr;
         VKPipelineBarrier*              boundPipelineBarrier_                           = nullptr;
+
+        VkPipelineStageFlags            pendingStorageWriteStages_                      = 0;        // Stages of draws/dispatches with automatic barriers that wrote storage resources since the last barrier
+        bool                            hasPendingStreamOutputBarrier_                  = false;    // Stream-output results must be synchronized before they are read by subsequent commands
+        bool                            isStreamOutputActive_                           = false;
 
         std::uint32_t                   maxDrawIndirectCount_                           = 0;
 

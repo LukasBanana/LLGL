@@ -31,8 +31,11 @@ class VKPipelineBarrier
         // Returns true if this barrier is active in any stage.
         bool IsActive() const;
 
-        // Submits this pipeline barrier into the specified command buffer.
-        void Submit(VkCommandBuffer commandBuffer);
+        // Returns the shader stages whose storage resources this barrier synchronizes.
+        inline VkPipelineStageFlags GetStageMask() const
+        {
+            return dstStageMask_;
+        }
 
         std::uint32_t AllocateBufferBarrier(VkPipelineStageFlags stageFlags);
         std::uint32_t AllocateImageBarrier(VkPipelineStageFlags stageFlags);

@@ -129,6 +129,13 @@ void VKCommandBuffer::Begin()
 
 void VKCommandBuffer::End()
 {
+    /* Make storage and stream-output writes visible to subsequently submitted command buffers */
+    if (!IsSecondaryCmdBuffer())
+    {
+        FlushPendingStorageWriteBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+        FlushPendingStreamOutputBarrier();
+    }
+
     /* Finish any concurrent commands */
     FinishResetQueryCommands();
 
@@ -727,7 +734,11 @@ void VKCommandBuffer::ResourceBarrier(
         barrier.subresourceRange.layerCount     = textureVK->GetNumArrayLayers();
     }
 
-    /* Encode pipeline barrier command into command buffer */
+    /* Encode pipeline barrier command into command buffer; barriers are not allowed inside a render pass */
+    const bool isInsideRenderPass = IsInsideRenderPass();
+    if (isInsideRenderPass)
+        PauseRenderPass();
+
     vkCmdPipelineBarrier(
         commandBuffer_,
         srcStageMask,
@@ -740,6 +751,9 @@ void VKCommandBuffer::ResourceBarrier(
         static_cast<std::uint32_t>(imageBarriers.size()),
         imageBarriers.data()
     );
+
+    if (isInsideRenderPass)
+        ResumeRenderPass();
 }
 
 /* ----- Render Passes ----- */
@@ -830,6 +844,10 @@ void VKCommandBuffer::BeginRenderPass(
         beginInfo.clearValueCount   = numClearValuesVK;
         beginInfo.pClearValues      = clearValuesVK;
     }
+
+    /* Synchronize previous storage writes here, so draws inside the render pass don't have to pause it */
+    FlushPendingStorageWriteBarrier(VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT);
+
     vkCmdBeginRenderPass(commandBuffer_, &beginInfo, subpassContents_);
 
     /* Store new record state */
@@ -849,6 +867,9 @@ void VKCommandBuffer::EndRenderPass()
 
     /* Store new record state */
     recordState_ = RecordState::OutsideRenderPass;
+
+    /* Stream-output results that were not consumed inside the render pass can be synchronized without pausing it */
+    FlushPendingStreamOutputBarrier();
 }
 
 static void ToVkClearColor(VkClearColorValue& dst, const float (&src)[4])
@@ -1181,8 +1202,10 @@ void VKCommandBuffer::BeginStreamOutput(std::uint32_t numBuffers, Buffer* const 
     }
 
     /* Bind transform-feedback buffers and start recording stream-outpuits */
+    FlushPendingStreamOutputBarrier();
     vkCmdBindTransformFeedbackBuffersEXT(commandBuffer_, 0, xfbState_.numXfbBuffers, xfbState_.xfbBuffers, xfbOffsets, xfbSizes);
     vkCmdBeginTransformFeedbackEXT(commandBuffer_, 0, 0, nullptr, nullptr);
+    isStreamOutputActive_ = true;
 }
 
 void VKCommandBuffer::EndStreamOutput()
@@ -1191,20 +1214,10 @@ void VKCommandBuffer::EndStreamOutput()
 
     /* End transform-feedback and specify counter buffers here to write the final counter values */
     vkCmdEndTransformFeedbackEXT(commandBuffer_, 0, xfbState_.numXfbBuffers, xfbState_.xfbBuffers, xfbState_.xfbCounterOffsets);
+    isStreamOutputActive_ = false;
 
-    /* Ensure transform-feedback counter values are accessible in subsequent DrawStreamOutput() commands */
-    for_range(i, xfbState_.numXfbBuffers)
-    {
-        BufferPipelineBarrier(
-            xfbState_.xfbBuffers[i],
-            xfbState_.xfbCounterOffsets[i],
-            sizeof(std::uint32_t),
-            VK_ACCESS_TRANSFORM_FEEDBACK_COUNTER_WRITE_BIT_EXT,
-            VK_ACCESS_TRANSFORM_FEEDBACK_COUNTER_READ_BIT_EXT,
-            VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT,
-            VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT
-        );
-    }
+    /* Defer barrier until results are consumed, since it pauses the render pass */
+    hasPendingStreamOutputBarrier_ = true;
 }
 
 /* ----- Drawing ----- */
@@ -1671,8 +1684,74 @@ void VKCommandBuffer::FlushDescriptorCache()
 
 void VKCommandBuffer::SubmitAutoPipelineBarrier()
 {
-    if (boundPipelineBarrier_ != nullptr)
-        boundPipelineBarrier_->Submit(commandBuffer_);
+    FlushPendingStreamOutputBarrier();
+
+    if (boundPipelineBarrier_ != nullptr && boundPipelineBarrier_->IsActive())
+    {
+        /* Synchronize storage writes of previous commands, then mark this command as writing storage resources */
+        const VkPipelineStageFlags stageMask = boundPipelineBarrier_->GetStageMask();
+        FlushPendingStorageWriteBarrier(stageMask);
+        pendingStorageWriteStages_ |= stageMask;
+    }
+}
+
+void VKCommandBuffer::SubmitMemoryBarrier(
+    VkAccessFlags           srcAccessMask,
+    VkAccessFlags           dstAccessMask,
+    VkPipelineStageFlags    srcStageMask,
+    VkPipelineStageFlags    dstStageMask)
+{
+    VkMemoryBarrier barrier;
+    {
+        barrier.sType           = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        barrier.pNext           = nullptr;
+        barrier.srcAccessMask   = srcAccessMask;
+        barrier.dstAccessMask   = dstAccessMask;
+    }
+
+    const bool isInsideRenderPass = IsInsideRenderPass();
+    if (isInsideRenderPass)
+        PauseRenderPass();
+
+    vkCmdPipelineBarrier(commandBuffer_, srcStageMask, dstStageMask, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+
+    if (isInsideRenderPass)
+        ResumeRenderPass();
+}
+
+bool VKCommandBuffer::CanSubmitBarrier() const
+{
+    /* Render pass cannot be paused while transform-feedback is active */
+    return !isStreamOutputActive_;
+}
+
+void VKCommandBuffer::FlushPendingStorageWriteBarrier(VkPipelineStageFlags dstStageMask)
+{
+    if (pendingStorageWriteStages_ != 0 && CanSubmitBarrier())
+    {
+        SubmitMemoryBarrier(
+            VK_ACCESS_SHADER_WRITE_BIT,
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+            pendingStorageWriteStages_,
+            dstStageMask
+        );
+        pendingStorageWriteStages_ = 0;
+    }
+}
+
+void VKCommandBuffer::FlushPendingStreamOutputBarrier()
+{
+    if (hasPendingStreamOutputBarrier_ && CanSubmitBarrier())
+    {
+        /* Stream-output results are read as vertex input and as vertex count, and overwritten by the next stream output */
+        SubmitMemoryBarrier(
+            VK_ACCESS_TRANSFORM_FEEDBACK_WRITE_BIT_EXT | VK_ACCESS_TRANSFORM_FEEDBACK_COUNTER_WRITE_BIT_EXT,
+            VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_TRANSFORM_FEEDBACK_COUNTER_READ_BIT_EXT | VK_ACCESS_TRANSFORM_FEEDBACK_WRITE_BIT_EXT,
+            VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+            VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT
+        );
+        hasPendingStreamOutputBarrier_ = false;
+    }
 }
 
 void VKCommandBuffer::AcquireNextBuffer()
@@ -1696,6 +1775,9 @@ void VKCommandBuffer::ResetRecordStatesBegin()
     framebufferRenderArea_.extent.height    = static_cast<std::uint32_t>(INT32_MAX); // Must avoid int32 overflow
     hasDynamicScissorRect_                  = false;
     isAnyQueryReset_                        = false;
+    pendingStorageWriteStages_              = 0;
+    hasPendingStreamOutputBarrier_          = false;
+    isStreamOutputActive_                   = false;
 }
 
 void VKCommandBuffer::ResetRecordStatesEnd()

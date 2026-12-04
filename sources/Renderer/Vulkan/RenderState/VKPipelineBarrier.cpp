@@ -22,27 +22,6 @@ bool VKPipelineBarrier::IsActive() const
     return (srcStageMask_ != 0 && dstStageMask_ != 0);
 }
 
-void VKPipelineBarrier::Submit(VkCommandBuffer commandBuffer)
-{
-    vkCmdPipelineBarrier(
-        commandBuffer,
-        srcStageMask_,
-        dstStageMask_,
-        0, // VkDependencyFlags
-#if 0 //UNUSED
-        static_cast<std::uint32_t>(memoryBarriers_.size()),
-        memoryBarriers_.data(),
-#else
-        0,
-        nullptr,
-#endif
-        static_cast<std::uint32_t>(bufferBarriers_.size()),
-        bufferBarriers_.data(),
-        static_cast<std::uint32_t>(imageBarriers_.size()),
-        imageBarriers_.data()
-    );
-}
-
 std::uint32_t VKPipelineBarrier::AllocateBufferBarrier(VkPipelineStageFlags stageFlags)
 {
     const std::uint32_t nextIndex = static_cast<std::uint32_t>(bufferBarriers_.size());

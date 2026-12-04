@@ -511,6 +511,9 @@ class LLGL_EXPORT CommandBuffer : public RenderSystemChild
         They are not necessary if memory access between shader invocations is guaranteed to not overlap.
         For example, one invocation writes the first half of a buffer and another invocation writes the second half.
 
+        \remarks For performance reasons, it is recommended to encode this command outside of a render pass.
+        Otherwise, render pass interruptions might be inserted by LLGL.
+
         \remarks Here is a code example how to use them:
         \code
         // Read 32 values from storageBufferA and write results to storageBufferB
@@ -531,8 +534,8 @@ class LLGL_EXPORT CommandBuffer : public RenderSystemChild
 
         \see PipelineLayoutDescriptor::barrierFlags
 
-        \note Only supported with: Direct3D 12, Direct3D 11, OpenGL.
-        \todo Added support for Vulkan and Metal.
+        \note Only supported with: Direct3D 12, Direct3D 11, OpenGL, Vulkan.
+        \todo Add support for Metal.
         */
         virtual void ResourceBarrier(
             std::uint32_t       numBuffers,
@@ -612,6 +615,7 @@ class LLGL_EXPORT CommandBuffer : public RenderSystemChild
         to be used only \b outside a render pass section to avoid potential performance penalties:
         - Copy commands (i.e. \c UpdateBuffer, \c CopyBuffer*, and \c CopyTexture*).
         - MIP-map generation commands (i.e. \c GenerateMips).
+        - Resource barriers (i.e. \c ResourceBarrier).
 
         \see RenderSystem::CreateRenderPass
         \see RenderSystem::CreateRenderTarget
