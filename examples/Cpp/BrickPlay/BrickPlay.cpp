@@ -2526,10 +2526,11 @@ private:
         {
             texArrayDesc.debugName      = "BrickThumbnail.Texture2DArray";
             texArrayDesc.type           = LLGL::TextureType::Texture2DArray;
+            texArrayDesc.format         = swapChain->GetColorFormat();          // Must match the color format of the brick PSOs, which are created with the opacity render pass
             texArrayDesc.extent         = { thumbnailSize, thumbnailSize, 1 };
-            texArrayDesc.arrayLayers    = numBrickTypes;                    // Each brick type gets its own slot in the array texture
-            texArrayDesc.mipLevels      = 1;                                // No MIP-maps since this is used for UI elements
-            texArrayDesc.miscFlags      = LLGL::MiscFlags::NoInitialData;   // Don't initialize the texture since we render into it right below
+            texArrayDesc.arrayLayers    = numBrickTypes;                        // Each brick type gets its own slot in the array texture
+            texArrayDesc.mipLevels      = 1;                                    // No MIP-maps since this is used for UI elements
+            texArrayDesc.miscFlags      = LLGL::MiscFlags::NoInitialData;       // Don't initialize the texture since we render into it right below
         }
         uiBrickThumbnails.arrayTexture = renderer->CreateTexture(texArrayDesc);
 
@@ -2539,7 +2540,7 @@ private:
             renderPassDesc.debugName                    = "BrickThumbnail.RenderPass";
             renderPassDesc.samples                      = GetSampleCount();
 
-            renderPassDesc.colorAttachments[0].format   = LLGL::Format::RGBA8UNorm;
+            renderPassDesc.colorAttachments[0].format   = swapChain->GetColorFormat();
             renderPassDesc.colorAttachments[0].loadOp   = LLGL::AttachmentLoadOp::Clear;
             renderPassDesc.colorAttachments[0].storeOp  = LLGL::AttachmentStoreOp::Store;
 
@@ -2566,7 +2567,7 @@ private:
                 // Render into array layer designated for current brick type
                 if (rtDesc.samples > 1)
                 {
-                    rtDesc.colorAttachments[0].format       = LLGL::Format::RGBA8UNorm;
+                    rtDesc.colorAttachments[0].format       = swapChain->GetColorFormat();
                     rtDesc.resolveAttachments[0].texture    = uiBrickThumbnails.arrayTexture;
                     rtDesc.resolveAttachments[0].arrayLayer = brickId;
                 }
