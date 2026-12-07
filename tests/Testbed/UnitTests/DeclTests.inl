@@ -64,6 +64,7 @@ LLGL_UNIT_TEST( ResolveModes );
 
 // Rendering tests - these are meant to render to the Testbed output window.
 LLGL_UNIT_TEST( DepthBuffer );
+LLGL_UNIT_TEST( DepthBufferReadOnly );
 LLGL_UNIT_TEST( StencilBuffer );
 LLGL_UNIT_TEST( SceneUpdate );
 LLGL_UNIT_TEST( VertexBuffer );
