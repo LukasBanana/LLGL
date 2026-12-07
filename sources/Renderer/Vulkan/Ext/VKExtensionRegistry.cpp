@@ -72,6 +72,12 @@ static const char* g_VKOptionalExtensions[] =
     // creates a 1.1 device, so it is taken as an extension there.
     VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME,
     #endif
+    #if VK_KHR_load_store_op_none
+    VK_KHR_LOAD_STORE_OP_NONE_EXTENSION_NAME,
+    #endif
+    #if VK_EXT_load_store_op_none
+    VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME,
+    #endif
     #if VK_KHR_multiview
     VK_KHR_MULTIVIEW_EXTENSION_NAME,
     #endif

@@ -50,11 +50,12 @@ class VKRenderPass final : public RenderPass
             std::uint32_t                   numColorAttachments,
             const VkAttachmentDescription*  attachmentDescs,
             VkSampleCountFlagBits           sampleCountBits,
-            std::uint32_t                   numViews = 1,
-            bool                            hasDepthStencilResolve = false,
-            const ResolveMode*              colorResolveModes = nullptr,
-            ResolveMode                     depthResolveMode = ResolveMode::Optimal,
-            ResolveMode                     stencilResolveMode = ResolveMode::Optimal
+            std::uint32_t                   numViews                = 1,
+            bool                            hasDepthStencilResolve  = false,
+            const ResolveMode*              colorResolveModes       = nullptr,
+            ResolveMode                     depthResolveMode        = ResolveMode::Optimal,
+            ResolveMode                     stencilResolveMode      = ResolveMode::Optimal,
+            bool                            isDepthStencilReadOnly  = false
         );
 
         void ValidateDepthStencilResolveModes(const VKPhysicalDevicePropertiesExt& physicalDeviceProperties, Format format) const;
@@ -134,6 +135,12 @@ class VKRenderPass final : public RenderPass
             return sampleCountBits_;
         }
 
+        // Returns true if the depth-stencil attachment is only read, i.e. it is loaded but not stored, so it can also be sampled.
+        inline bool IsDepthStencilReadOnly() const
+        {
+            return isDepthStencilReadOnly_;
+        }
+
         // Returns the number of views for multiview rendering, or 1 if multiview is disabled for this render pass.
         inline std::uint32_t GetNumViews() const
         {
@@ -145,6 +152,7 @@ class VKRenderPass final : public RenderPass
         VKPtr<VkRenderPass>                     renderPass_;
         std::uint64_t                           uniqueID_               = 0;
         bool                                    hasDepthStencilResolve_ = false;
+        bool                                    isDepthStencilReadOnly_ = false;
 
         std::vector<VkAttachmentDescription>    attachmentDescs_;
 

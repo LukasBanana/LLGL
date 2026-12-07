@@ -72,10 +72,13 @@ class VKRenderTarget final : public RenderTarget
             return hasDepthStencilResolve_;
         }
 
-        // Returns the secondary Vulkan render pass object.
-        inline VkRenderPass GetSecondaryVkRenderPass() const
+        // Returns the secondary Vulkan render pass object to resume a paused render pass.
+        inline VkRenderPass GetSecondaryVkRenderPass(bool isDepthStencilReadOnly = false) const
         {
-            return secondaryRenderPass_.GetVkRenderPass();
+            if (isDepthStencilReadOnly && readOnlySecondaryRenderPass_.GetVkRenderPass() != VK_NULL_HANDLE)
+                return readOnlySecondaryRenderPass_.GetVkRenderPass();
+            else
+                return secondaryRenderPass_.GetVkRenderPass();
         }
 
         // Returns the render target resolution as VkExtent2D.
@@ -98,7 +101,8 @@ class VKRenderTarget final : public RenderTarget
             VkDevice                        device,
             const RenderTargetDescriptor&   desc,
             VKRenderPass&                   renderPass,
-            VkAttachmentLoadOp              attachmentsLoadOp
+            VkAttachmentLoadOp              attachmentsLoadOp,
+            bool                            isDepthStencilReadOnly = false
         );
 
         void CreateDefaultRenderPass(const VKPhysicalDevice& physicalDevice, VkDevice device, const RenderTargetDescriptor& desc);
@@ -148,6 +152,7 @@ class VKRenderTarget final : public RenderTarget
         const VKRenderPass*                     renderPass_                 = nullptr;
         VKRenderPass                            defaultRenderPass_;
         VKRenderPass                            secondaryRenderPass_;
+        VKRenderPass                            readOnlySecondaryRenderPass_;                       // Resumes render passes that only read the depth-stencil attachment
         VkRenderPass                            primaryNativeRenderPass_    = VK_NULL_HANDLE;       // Either from 'defaultRenderPass_' or a copy of the render pass from the descriptor
 
         std::vector<VkAttachmentDescription>    attachmentDescs_;                                   // Attachment descriptors with this render target's formats and layouts

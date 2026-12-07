@@ -338,6 +338,8 @@ bool VKLoadDeviceExtensions(VkDevice device, const ArrayView<const char*>& suppo
     ENABLE_VKEXT( EXT_nested_command_buffer      );
     ENABLE_VKEXT( KHR_imageless_framebuffer      );
     ENABLE_VKEXT( KHR_depth_stencil_resolve      );
+    ENABLE_VKEXT( KHR_load_store_op_none         );
+    ENABLE_VKEXT( EXT_load_store_op_none         );
 
     #undef LOAD_VKEXT
 

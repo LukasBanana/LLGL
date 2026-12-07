@@ -110,7 +110,7 @@ class VKTexture final : public Texture
         );
 
         // Returns the layout an image with the specified bind flags is in outside of any command.
-        static VkImageLayout GetDefaultVkImageLayout(long bindFlags);
+        static VkImageLayout GetDefaultVkImageLayout(long bindFlags, VkFormat format = VK_FORMAT_UNDEFINED);
 
         // Returns the Vulkan image object.
         inline VkImage GetVkImage() const

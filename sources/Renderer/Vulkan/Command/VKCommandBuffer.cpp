@@ -818,6 +818,8 @@ void VKCommandBuffer::BeginRenderPass(
             "render pass and render target mismatch in depth-stencil resolve attachment"
         );
         renderPass_ = (renderTargetVK != nullptr ? renderTargetVK->GetOrCreateVkRenderPass(*renderPassVK) : renderPassVK->GetVkRenderPass());
+        if (renderTargetVK != nullptr && renderPassVK->IsDepthStencilReadOnly())
+            secondaryRenderPass_ = renderTargetVK->GetSecondaryVkRenderPass(/*isDepthStencilReadOnly:*/ true);
         ConvertRenderPassClearValues(*renderPassVK, numClearValuesVK, clearValuesVK, numClearValues, clearValues);
     }
 

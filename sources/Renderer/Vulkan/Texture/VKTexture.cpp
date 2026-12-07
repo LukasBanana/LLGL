@@ -51,13 +51,13 @@ VKTexture::VKTexture(
     VKDeviceMemoryManager&      deviceMemoryMngr,
     const TextureDescriptor&    desc)
 :
-    Texture        { desc.type, desc.bindFlags               },
-    device_        { device                                  },
-    image_         { device                                  },
-    imageView_     { device, vkDestroyImageView              },
-    format_        { VKTypes::Map(desc.format)               },
-    defaultLayout_ { GetDefaultVkImageLayout(desc.bindFlags) },
-    swizzleFormat_ { MapToVKSwizzleFormat(desc.format)       }
+    Texture        { desc.type, desc.bindFlags                                          },
+    device_        { device                                                             },
+    image_         { device                                                             },
+    imageView_     { device, vkDestroyImageView                                         },
+    format_        { VKTypes::Map(desc.format)                                          },
+    defaultLayout_ { GetDefaultVkImageLayout(desc.bindFlags, VKTypes::Map(desc.format)) },
+    swizzleFormat_ { MapToVKSwizzleFormat(desc.format)                                  }
 {
     /* Create Vulkan image and allocate memory region */
     CreateImage(device, desc);
@@ -66,18 +66,18 @@ VKTexture::VKTexture(
         SetDebugName(desc.debugName);
 }
 
-VKTexture::VKTexture(VkDevice device, const VKExternalImageInfo &params) :
-    Texture          { params.type, params.bindFlags             },
-    device_          { device                                    },
-    image_           { /* dummy deleter */                       },
-    imageView_       { device, vkDestroyImageView                },
-    format_          { params.format                             },
-    extent_          { params.extent                             },
-    numMipLevels_    { params.numMipLevels                       },
-    numArrayLayers_  { params.numArrayLayers                     },
-    sampleCountBits_ { params.sampleCountBits                    },
-    usageFlags_      { params.usageFlags                         },
-    defaultLayout_   { GetDefaultVkImageLayout(params.bindFlags) }
+VKTexture::VKTexture(VkDevice device, const VKExternalImageInfo& params) :
+    Texture          { params.type, params.bindFlags                            },
+    device_          { device                                                   },
+    image_           { /* dummy deleter */                                      },
+    imageView_       { device, vkDestroyImageView                               },
+    format_          { params.format                                            },
+    extent_          { params.extent                                            },
+    numMipLevels_    { params.numMipLevels                                      },
+    numArrayLayers_  { params.numArrayLayers                                    },
+    sampleCountBits_ { params.sampleCountBits                                   },
+    usageFlags_      { params.usageFlags                                        },
+    defaultLayout_   { GetDefaultVkImageLayout(params.bindFlags, params.format) }
 {
     image_.TakeVkImageOwnership(params.image);
     CreateInternalImageView(device);
@@ -381,13 +381,13 @@ void VKTexture::TransitionToDefaultLayout(
     context.ImageMemoryBarrier(GetVkImage(), GetVkFormat(), oldLayout, defaultLayout_, subresource, flushBarrier);
 }
 
-VkImageLayout VKTexture::GetDefaultVkImageLayout(long bindFlags)
+VkImageLayout VKTexture::GetDefaultVkImageLayout(long bindFlags, VkFormat format)
 {
     /* Storage images must be in GENERAL layout, which also covers sampling them */
     if ((bindFlags & BindFlags::Storage) != 0)
         return VK_IMAGE_LAYOUT_GENERAL;
     if ((bindFlags & BindFlags::Sampled) != 0)
-        return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        return (VKTypes::IsVkFormatDepthStencil(format) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     if ((bindFlags & BindFlags::ColorAttachment) != 0)
         return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     if ((bindFlags & BindFlags::DepthStencilAttachment) != 0)

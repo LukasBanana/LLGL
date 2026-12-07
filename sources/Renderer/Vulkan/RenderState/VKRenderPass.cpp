@@ -92,19 +92,53 @@ static VkFormat GetDepthStencilFormat(const Format depthFormat, const Format& st
     return VK_FORMAT_UNDEFINED;
 }
 
+// Returns true if every aspect that is used only loads its content and does not store it, i.e. the attachment is only read.
+static bool IsReadOnlyDepthStencilDesc(const RenderPassDescriptor& desc)
+{
+    auto IsAspectReadOnly = [](const AttachmentFormatDescriptor& aspect) -> bool
+    {
+        return (aspect.format == Format::Undefined || (aspect.loadOp == AttachmentLoadOp::Load && aspect.storeOp == AttachmentStoreOp::Undefined));
+    };
+    return (IsAspectReadOnly(desc.depthAttachment) && IsAspectReadOnly(desc.stencilAttachment));
+}
+
+static VkAttachmentStoreOp GetReadOnlyVkAttachmentStoreOp()
+{
+    #if VK_EXT_load_store_op_none
+    if (HasExtension(VKExt::KHR_load_store_op_none) || HasExtension(VKExt::EXT_load_store_op_none))
+        return VK_ATTACHMENT_STORE_OP_NONE;
+    #endif
+    // Writes back unmodified content; DONT_CARE would discard it
+    return VK_ATTACHMENT_STORE_OP_STORE;
+}
+
 static void InitDepthStencilVkAttachmentDesc(
     VkAttachmentDescription&            dst,
     const AttachmentFormatDescriptor&   srcDepth,
     const AttachmentFormatDescriptor&   srcStencil,
-    VkSampleCountFlagBits               sampleCountBits)
+    VkSampleCountFlagBits               sampleCountBits,
+    bool                                readOnly = false)
 {
-    dst.flags           = 0;
-    dst.format          = GetDepthStencilFormat(srcDepth.format, srcStencil.format);
-    dst.samples         = sampleCountBits;
-    dst.loadOp          = VKTypes::Map(srcDepth.loadOp);
-    dst.storeOp         = VKTypes::Map(srcDepth.storeOp);
-    dst.stencilLoadOp   = VKTypes::Map(srcStencil.loadOp);
-    dst.stencilStoreOp  = VKTypes::Map(srcStencil.storeOp);
+    dst.flags   = 0;
+    dst.format  = GetDepthStencilFormat(srcDepth.format, srcStencil.format);
+    dst.samples = sampleCountBits;
+
+    if (readOnly)
+    {
+        // Also preserve an unused aspect, since DONT_CARE is a write access
+        dst.loadOp          = VK_ATTACHMENT_LOAD_OP_LOAD;
+        dst.storeOp         = GetReadOnlyVkAttachmentStoreOp();
+        dst.stencilLoadOp   = VK_ATTACHMENT_LOAD_OP_LOAD;
+        dst.stencilStoreOp  = GetReadOnlyVkAttachmentStoreOp();
+    }
+    else
+    {
+        dst.loadOp          = VKTypes::Map(srcDepth.loadOp);
+        dst.storeOp         = VKTypes::Map(srcDepth.storeOp);
+        dst.stencilLoadOp   = VKTypes::Map(srcStencil.loadOp);
+        dst.stencilStoreOp  = VKTypes::Map(srcStencil.storeOp);
+    }
+
     // Depth/stencil attachments never transition to PRESENT_SRC_KHR — that layout is for color
     // images being presented via VK_KHR_swapchain. Using it here also requires VK_KHR_swapchain to
     // be enabled on the device, and is incompatible with the depth-stencil-attachment usage flag
@@ -176,6 +210,7 @@ void VKRenderPass::CreateVkRenderPass(VkDevice device, const RenderPassDescripto
         }
     }
 
+    const bool isDepthStencilReadOnly = (hasDepthStencil && IsReadOnlyDepthStencilDesc(desc));
     if (hasDepthStencil)
     {
         /* Initialize depth-stencil attachment Vulkan descriptor */
@@ -183,7 +218,8 @@ void VKRenderPass::CreateVkRenderPass(VkDevice device, const RenderPassDescripto
             attachmentDescs[numColorAttachments],
             desc.depthAttachment,
             desc.stencilAttachment,
-            sampleCountBits
+            sampleCountBits,
+            isDepthStencilReadOnly
         );
     }
 
@@ -213,8 +249,17 @@ void VKRenderPass::CreateVkRenderPass(VkDevice device, const RenderPassDescripto
         colorResolveModes[i] = desc.colorAttachments[i].resolveMode;
 
     CreateVkRenderPassWithDescriptors(
-        device, numAttachments, numColorAttachments, attachmentDescs, sampleCountBits, desc.views, hasDepthStencilResolve, colorResolveModes,
-        desc.depthAttachment.resolveMode, desc.stencilAttachment.resolveMode
+        device,
+        numAttachments,
+        numColorAttachments,
+        attachmentDescs,
+        sampleCountBits,
+        desc.views,
+        hasDepthStencilResolve,
+        colorResolveModes,
+        desc.depthAttachment.resolveMode,
+        desc.stencilAttachment.resolveMode,
+        isDepthStencilReadOnly
     );
 }
 
@@ -363,7 +408,8 @@ void VKRenderPass::CreateVkRenderPassWithDescriptors(
     bool                            hasDepthStencilResolve,
     const ResolveMode*              colorResolveModes,
     ResolveMode                     depthResolveMode,
-    ResolveMode                     stencilResolveMode)
+    ResolveMode                     stencilResolveMode,
+    bool                            isDepthStencilReadOnly)
 {
     LLGL_ASSERT(numAttachments <= LLGL_MAX_NUM_ATTACHMENTS);
     LLGL_ASSERT(numColorAttachments <= LLGL_MAX_NUM_COLOR_ATTACHMENTS);
@@ -406,11 +452,12 @@ void VKRenderPass::CreateVkRenderPassWithDescriptors(
     }
 
     const bool hasDepthStencil = (numColorAttachments < numAttachments);
+    isDepthStencilReadOnly_ = (hasDepthStencil && isDepthStencilReadOnly);
     if (hasDepthStencil)
     {
         depthStencilIndex_ = static_cast<std::uint8_t>(numColorAttachments);
         depthStencilAttachmentRef.attachment    = depthStencilIndex_;
-        depthStencilAttachmentRef.layout        = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        depthStencilAttachmentRef.layout        = (isDepthStencilReadOnly ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     }
 
     const bool hasMultiSampling = (sampleCountBits > VK_SAMPLE_COUNT_1_BIT);

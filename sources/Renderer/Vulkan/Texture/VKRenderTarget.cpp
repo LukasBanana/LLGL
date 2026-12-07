@@ -32,16 +32,17 @@ VKRenderTarget::VKRenderTarget(
     VKDeviceMemoryManager&          deviceMemoryMngr,
     const RenderTargetDescriptor&   desc)
 :
-    physicalDevice_      { physicalDevice                             },
-    device_              { device                                     },
-    resolution_          { desc.resolution                            },
-    framebuffer_         { device, vkDestroyFramebuffer               },
-    defaultRenderPass_   { device                                     },
-    secondaryRenderPass_ { device                                     },
-    depthStencilBuffer_  { device                                     },
-    depthStencilResolveBuffer_ { device                               },
-    numColorAttachments_ { NumActiveColorAttachments(desc)            },
-    sampleCountBits_     { VKTypes::ToVkSampleCountBits(desc.samples) }
+    physicalDevice_              { physicalDevice                             },
+    device_                      { device                                     },
+    resolution_                  { desc.resolution                            },
+    framebuffer_                 { device, vkDestroyFramebuffer               },
+    defaultRenderPass_           { device                                     },
+    secondaryRenderPass_         { device                                     },
+    readOnlySecondaryRenderPass_ { device                                     },
+    depthStencilBuffer_          { device                                     },
+    depthStencilResolveBuffer_   { device                                     },
+    numColorAttachments_         { NumActiveColorAttachments(desc)            },
+    sampleCountBits_             { VKTypes::ToVkSampleCountBits(desc.samples) }
 {
     hasDepthStencilResolve_ = HasDepthStencilResolve(desc);
 
@@ -141,10 +142,10 @@ VkRenderPass VKRenderTarget::GetOrCreateVkRenderPass(const VKRenderPass& renderP
 The layout an attachment is in before and after the render pass. For a texture this is its default layout,
 which every other command and descriptor relies on; anonymous attachments only ever serve as attachments.
 */
-static VkImageLayout GetFinalLayoutForAttachment(bool isDepthStencilFormat, long bindFlags)
+static VkImageLayout GetFinalLayoutForAttachment(bool isDepthStencilFormat, long bindFlags, VkFormat format)
 {
     if (bindFlags != 0)
-        return VKTexture::GetDefaultVkImageLayout(bindFlags);
+        return VKTexture::GetDefaultVkImageLayout(bindFlags, format);
     else
         return (isDepthStencilFormat ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 }
@@ -177,7 +178,7 @@ static void InitVkAttachmentDesc(
         outDesc.stencilLoadOp   = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         outDesc.stencilStoreOp  = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     }
-    const VkImageLayout finalLayout = GetFinalLayoutForAttachment(VKTypes::IsVkFormatDepthStencil(format), bindFlags);
+    const VkImageLayout finalLayout = GetFinalLayoutForAttachment(VKTypes::IsVkFormatDepthStencil(format), bindFlags, format);
     outDesc.initialLayout       = (loadOp == VK_ATTACHMENT_LOAD_OP_LOAD ? finalLayout : VK_IMAGE_LAYOUT_UNDEFINED);
     outDesc.finalLayout         = finalLayout;
 }
@@ -210,7 +211,8 @@ void VKRenderTarget::CreateRenderPass(
     VkDevice                        device,
     const RenderTargetDescriptor&   desc,
     VKRenderPass&                   renderPass,
-    VkAttachmentLoadOp              attachmentsLoadOp)
+    VkAttachmentLoadOp              attachmentsLoadOp,
+    bool                            isDepthStencilReadOnly)
 {
     /* Uninitialized stack memory for attachment descriptors (one extra slot for the depth-stencil resolve target) */
     VkAttachmentDescription attachmentDescs[LLGL_MAX_NUM_ATTACHMENTS * 2];
@@ -305,7 +307,7 @@ void VKRenderTarget::CreateRenderPass(
 
     renderPass.CreateVkRenderPassWithDescriptors(
         device, numTargetAttachments, numColorAttachments_, attachmentDescs, sampleCountBits_, numViews_, hasDepthStencilResolve,
-        colorResolveModes, depthResolveMode, stencilResolveMode
+        colorResolveModes, depthResolveMode, stencilResolveMode, isDepthStencilReadOnly
     );
 
     /* Formats and layouts are the same for all render passes of this render target; only load and store operations differ */
@@ -351,7 +353,7 @@ void VKRenderTarget::CreateRenderPassCopy(VKRenderPass& outRenderPass, const VKR
 
     outRenderPass.CreateVkRenderPassWithDescriptors(
         device_, numTargetAttachments, numColorAttachments_, attachmentDescs.data(), sampleCountBits_, numViews_, hasDepthStencilResolve_,
-        colorResolveModes, sourceRenderPass.GetDepthResolveMode(), sourceRenderPass.GetStencilResolveMode()
+        colorResolveModes, sourceRenderPass.GetDepthResolveMode(), sourceRenderPass.GetStencilResolveMode(), sourceRenderPass.IsDepthStencilReadOnly()
     );
 }
 
@@ -363,6 +365,8 @@ void VKRenderTarget::CreateDefaultRenderPass(const VKPhysicalDevice& physicalDev
 void VKRenderTarget::CreateSecondaryRenderPass(const VKPhysicalDevice& physicalDevice, VkDevice device, const RenderTargetDescriptor& desc)
 {
     CreateRenderPass(physicalDevice, device, desc, secondaryRenderPass_, VK_ATTACHMENT_LOAD_OP_LOAD);
+    if (IsAttachmentEnabled(desc.depthStencilAttachment))
+        CreateRenderPass(physicalDevice, device, desc, readOnlySecondaryRenderPass_, VK_ATTACHMENT_LOAD_OP_LOAD, /*isDepthStencilReadOnly:*/ true);
 }
 
 VkImageView VKRenderTarget::CreateAttachmentImageView(

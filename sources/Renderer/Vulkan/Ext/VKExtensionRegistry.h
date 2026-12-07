@@ -37,10 +37,11 @@ enum class VKExt
     KHR_maintenance1,
     KHR_get_physical_device_properties2,
     KHR_imageless_framebuffer,
-    KHR_multiview,              // Needed for EXT_mesh_shader
-    KHR_fragment_shading_rate,  // Needed for EXT_mesh_shader
-    KHR_create_renderpass2,     // Needed for KHR_depth_stencil_resolve
-    KHR_depth_stencil_resolve,  // Resolving a multi-sampled depth attachment (core in Vulkan 1.2)
+    KHR_multiview,                  // Needed for EXT_mesh_shader
+    KHR_fragment_shading_rate,      // Needed for EXT_mesh_shader
+    KHR_create_renderpass2,         // Needed for KHR_depth_stencil_resolve
+    KHR_depth_stencil_resolve,      // Resolving a multi-sampled depth attachment (core in Vulkan 1.2)
+    KHR_load_store_op_none,         // Keeping read-only depth-stencil attachments without storing them
 
     /* Multivendor extensions */
     EXT_conditional_rendering,
@@ -51,6 +52,7 @@ enum class VKExt
     EXT_transform_feedback,
     EXT_headless_surface,
     EXT_mesh_shader,
+    EXT_load_store_op_none,         // Alternative to KHR_load_store_op_none
 
     /* Enumeration entry counter */
     Count,
