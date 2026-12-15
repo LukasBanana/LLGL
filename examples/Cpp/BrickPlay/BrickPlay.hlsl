@@ -48,7 +48,7 @@ cbuffer SceneView : register(b2)
     float4x4    vpMatrix;
     float4x4    vpMatrixInv;            // Inverse view-projection matrix to displace depth values for parallax occlusion displacement
     float4x4    vpMatrixInvNoViewPos;   // Inverse view-projection matrix without view position to transform a view ray
-    float4x4    wMatrixPreviewBrick;    // Preview shaders only
+    float4x4    wMatrixPreviewBrick;    // Preview and outline shaders only
     float3      gridScale;
     float       specularPower;          // Blinn-phong specular exponent (usual values between 16 and 90)
     float3      viewPos;
@@ -362,20 +362,26 @@ void PSBrickPreviewTransparent(VertexOut inp, out TransparentPixelOut outp)
 
 ////////////////////// SILHOUETTE SHADERS //////////////////////
 
+struct OutlineVertexIn
+{
+    float3 position : POSITION;
+};
+
 struct OutlineVertexOut
 {
     float4 position : SV_Position;
 };
 
-void VSBrickOutline(VertexIn inp, out OutlineVertexOut outp)
+float4 TransformOutlineVertex(float3 position)
 {
-    // Unpack W component from packed instanced data
-    int3 gridPos = inp.packedInstance.xyz;
-    float3x3 rotation = GetBrickRotation(inp.packedInstance.w);
+    float3 worldPos = mul(wMatrixPreviewBrick, float4(position, 1.0)).xyz;
+    return mul(vpMatrix, float4(worldPos, 1.0));
+}
 
-    // Transform vertex position from model space to world space based on instance's rotation and grid position
-    float3 worldPos = mul(rotation, inp.position) + (float3)gridPos * gridScale;
-    outp.position = mul(vpMatrix, float4(worldPos, 1.0));
+void VSBrickOutline(OutlineVertexIn inp, out OutlineVertexOut outp)
+{
+    // Transform vertex position from model space to clip space using the preview/outline world matrix
+    outp.position = TransformOutlineVertex(inp.position);
 }
 
 // Transforms a screen space position (in pixels, relative to the viewport center) back into clip space
@@ -461,6 +467,100 @@ void GSBrickOutline(triangle OutlineVertexOut inp[3], inout TriangleStream<Outli
         }
         streamOut.RestartStrip();
     }
+}
+
+struct OutlineStreamOutVertexIn
+{
+    float3  posA        : POSA;
+    float3  posB        : POSB;
+    float3  posC        : POSC;
+    uint    vertexID    : SV_VertexID;
+};
+
+// Stream-output vertex shader equivalent of GSBrickOutline for backends without geometry shaders or native line-width support (e.g. WebGL).
+// Invoked with DrawInstanced(27, 0, numTriangles) where each instance provides the 3 vertices of an input triangle
+// and vertexID (0..26) selects which of the 9 extruded triangles (3 edge quads + 3 corner bevel joints) to emit.
+void VSBrickOutlineStreamOut(OutlineStreamOutVertexIn inp, out OutlineVertexOut outp)
+{
+    float4 clipPos[3];
+    clipPos[0] = TransformOutlineVertex(inp.posA);
+    clipPos[1] = TransformOutlineVertex(inp.posB);
+    clipPos[2] = TransformOutlineVertex(inp.posC);
+
+    // Discard triangles that cross the near clipping plane by collapsing them into a degenerate triangle
+    if (clipPos[0].w <= 0.0 || clipPos[1].w <= 0.0 || clipPos[2].w <= 0.0)
+    {
+        outp.position = float4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    // Project all corners into screen space (in pixels) to make the line thickness resolution independent
+    float2 halfRes = viewportSize * 0.5;
+    float2 corner[3];
+
+    [unroll]
+    for (uint i = 0; i < 3; ++i)
+        corner[i] = clipPos[i].xy / clipPos[i].w * halfRes;
+
+    // Build the extrusion vectors for all three edges, i.e. the edge normals scaled to half the line thickness
+    float2 edgeDir[3];
+    float2 edgeExt[3];
+
+    [unroll]
+    for (uint j = 0; j < 3; ++j)
+    {
+        float2 edgeVec = corner[(j + 1) % 3] - corner[j];
+        float edgeLen = length(edgeVec);
+        edgeDir[j] = (edgeLen > 1e-6 ? edgeVec / edgeLen : float2(1.0, 0.0));
+        edgeExt[j] = float2(-edgeDir[j].y, edgeDir[j].x) * (outlineWidth * 0.5);
+    }
+
+    uint id = inp.vertexID;
+    if (id < 18)
+    {
+        // Emit one quad (2 triangles = 6 vertices) per edge, extruded symmetrically to both sides of the edge
+        uint k = id / 6;
+        uint k1 = (k + 1) % 3;
+        uint v = id % 6;
+
+        // Triangle 0: (k,-), (k,+), (k1,-) | Triangle 1: (k1,-), (k,+), (k1,+)
+        uint endpoint = (v == 0 || v == 1 || v == 4 ? k : k1);
+        float signExt = (v == 0 || v == 2 || v == 3 ? -1.0 : +1.0);
+
+        float4 p = clipPos[endpoint];
+        outp = MakeOutlineVertex(corner[endpoint] + edgeExt[k] * signExt, p.z, p.w);
+    }
+    else
+    {
+        // Close the gap on the outer side of each corner with a bevel joint (1 triangle = 3 vertices per corner)
+        uint n = (id - 18) / 3;
+        uint nPrev = (n + 2) % 3;
+        uint v = (id - 18) % 3;
+
+        // Cross product of both edge directions determines which side of the corner the gap is on
+        float turn = edgeDir[nPrev].x*edgeDir[n].y - edgeDir[nPrev].y*edgeDir[n].x;
+        float side = (turn > 0.0 ? -1.0 : +1.0);
+
+        float4 p = clipPos[n];
+        float2 screenPos = corner[n];
+        if (v != 0)
+        {
+            // Swap the outer vertices to keep the winding order consistent with the edge quads
+            bool usePrevEdge = ((v == 1) == (side > 0.0));
+            screenPos += (usePrevEdge ? edgeExt[nPrev] : edgeExt[n]) * side;
+        }
+        outp = MakeOutlineVertex(screenPos, p.z, p.w);
+    }
+}
+
+struct OutlineStreamOutDrawVertexIn
+{
+    float4  position    : POSITION;
+};
+
+void VSBrickOutlineStreamOutDraw(OutlineStreamOutDrawVertexIn inp, out OutlineVertexOut outp)
+{
+    outp.position = inp.position;
 }
 
 float4 PSBrickOutline() : SV_Target

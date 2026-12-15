@@ -83,6 +83,8 @@ class Example_BrickPlay : public ExampleBase
     LLGL::Shader*                   vsOverlay                       = nullptr;
     LLGL::Shader*                   fsOverlay                       = nullptr;
     LLGL::Shader*                   vsOutline                       = nullptr;
+    LLGL::Shader*                   vsOutlineStreamOut              = nullptr;
+    LLGL::Shader*                   vsOutlineStreamOutDraw          = nullptr;
     LLGL::Shader*                   gsOutline                       = nullptr;
     LLGL::Shader*                   fsOutline                       = nullptr;
     LLGL::Shader*                   vsPlane                         = nullptr;
@@ -95,6 +97,9 @@ class Example_BrickPlay : public ExampleBase
 
     LLGL::PipelineLayout*           psoOutlineWriteStencilLayout    = nullptr;
     LLGL::PipelineState*            psoOutlineWriteStencil          = nullptr;
+
+    LLGL::PipelineLayout*           psoOutlineStreamOutLayout       = nullptr;
+    LLGL::PipelineState*            psoOutlineStreamOut             = nullptr;
 
     LLGL::PipelineLayout*           psoOutlineWriteColorLayout      = nullptr;
     LLGL::PipelineState*            psoOutlineWriteColor            = nullptr;
@@ -113,6 +118,7 @@ class Example_BrickPlay : public ExampleBase
     LLGL::Buffer*                   sceneViewCbuffer                = nullptr;
     LLGL::Buffer*                   colorPaletteCbuffer             = nullptr;
     LLGL::Buffer*                   vertexAndPreviewInstanceBuffer  = nullptr; // Encodes vertices of all meshes and the preview instance
+    LLGL::Buffer*                   outlineStreamOutputBuffer       = nullptr; // Generated thick wireframe geometry for SelectionRenderMode::StreamOutput
     std::uint64_t                   previewInstanceBufferOffset     = 0;
 
     LLGL::Texture*                  uiMenuTextureAtlas              = nullptr; // Texture2DArray with UI elements in each layer. Simplier than generating 2D atlas maps.
@@ -159,7 +165,7 @@ class Example_BrickPlay : public ExampleBase
         Gs::Matrix4f        vpMatrix;                                       // View-projection matrix
         Gs::Matrix4f        vpMatrixInv;
         Gs::Matrix4f        vpMatrixInvNoViewPos;
-        Gs::Matrix4f        wMatrixPreviewBrick;                            // Preview brick model-to-world transformation
+        Gs::Matrix4f        wMatrixPreviewBrick;                            // Preview/outline brick model-to-world transformation
 
         Gs::Vector3f        gridScale               = Gs::Vector3f{ 1.0f };
         float               specularPower           = 90.0f;                // Specular exponent for blinn-phone shading model
@@ -282,12 +288,13 @@ class Example_BrickPlay : public ExampleBase
     // Determines what mode to use to render the highlighting of a selected scene object.
     enum class SelectionRenderMode
     {
-        NativeLineWidth,    // Native line-width support to render silhouette
-        EmulatedLineWidth,  // Emulated line-width support using a geometry shader (for D3D).
-        Simplified,         // Simplified highlighting without a silhouette (for WebGL).
+        None,           // Silhouette rendering is not supported on this backend (e.g. Metal).
+        LineWidth,      // Native line-width support to render silhouette
+        GeometryShader, // Emulated line-width support using a geometry shader (for D3D).
+        StreamOutput,   // Separate render-pass with stream-output to generate geometry to render silhouette (for WebGL).
     };
 
-    SelectionRenderMode selectionRenderMode = SelectionRenderMode::Simplified;
+    SelectionRenderMode selectionRenderMode = SelectionRenderMode::None;
 
     // Height field and perlin noise generator parameters. See PerlinNoise::Noise().
     // Don't initialize those fields, or we have to provide a constructor to initalize them in `CreateDefaultScene()`.
@@ -837,11 +844,13 @@ private:
         hasOffsetInstancing = caps.features.hasOffsetInstancing;
 
         if (caps.limits.lineWidthRange[1] >= 2.0f)
-            selectionRenderMode = SelectionRenderMode::NativeLineWidth;
+            selectionRenderMode = SelectionRenderMode::LineWidth;
         else if (caps.features.hasGeometryShaders && !IsOpenGL()) // Geometry shaders are not provided for GL backends
-            selectionRenderMode = SelectionRenderMode::EmulatedLineWidth;
+            selectionRenderMode = SelectionRenderMode::GeometryShader;
+        else if (caps.features.hasStreamOutputs)
+            selectionRenderMode = SelectionRenderMode::StreamOutput;
         else
-            selectionRenderMode = SelectionRenderMode::Simplified;
+            selectionRenderMode = SelectionRenderMode::None;
 
         // Only initialize static fields once. When Android apps are paused and resumed,
         // the project's *.so file remains in memory and static fields are not destructed.
@@ -1135,6 +1144,31 @@ private:
 
         renderer->WriteBuffer(*vertexAndPreviewInstanceBuffer, 0, BrickDictionary::Get().GetBrickVertices().data(), previewInstanceBufferOffset);
         renderer->WriteBuffer(*vertexAndPreviewInstanceBuffer, previewInstanceBufferOffset, &previewInstance, sizeof(previewInstance));
+
+        // Create stream-output buffer for silhouette outline rendering when neither native line width nor geometry shaders are available
+        if (selectionRenderMode == SelectionRenderMode::StreamOutput)
+        {
+            // Compute maximum number of vertices across all brick meshes; each input triangle (3 vertices) generates 9 triangles (27 vertices)
+            std::uint32_t maxNumBrickVertices = 0;
+            for_range(brickId, BrickDictionary::Get().NumBrickTypes())
+            {
+                for_range(group, BrickGroup_Num)
+                {
+                    const BrickMesh& mesh = BrickDictionary::Get().GetMesh(brickId, static_cast<BrickGroup>(group));
+                    maxNumBrickVertices = std::max(maxNumBrickVertices, mesh.numVertices);
+                }
+            }
+            const std::uint32_t maxNumSOVertices = std::max<std::uint32_t>(maxNumBrickVertices / 3, 1u) * 27u;
+
+            LLGL::BufferDescriptor soBufferDesc;
+            {
+                soBufferDesc.debugName = "OutlineStreamOutputBuffer";
+                soBufferDesc.size      = sizeof(Gs::Vector4f) * maxNumSOVertices;
+                soBufferDesc.stride    = sizeof(Gs::Vector4f);
+                soBufferDesc.bindFlags = LLGL::BindFlags::VertexBuffer | LLGL::BindFlags::StreamOutputBuffer;
+            }
+            outlineStreamOutputBuffer = renderer->CreateBuffer(soBufferDesc);
+        }
 
         // Create scene view and color palette constant buffers
         sceneViewCbuffer = CreateConstantBuffer(sceneView);
@@ -1492,7 +1526,7 @@ private:
         pso[BrickPSO_Preview_Transparent] = renderer->CreatePipelineState(psoTrnsPrvwDesc);
         REPORT_PSO_ERRORS(pso[BrickPSO_Preview_Transparent]);
 
-        if (selectionRenderMode != SelectionRenderMode::Simplified)
+        if (selectionRenderMode != SelectionRenderMode::None)
         {
             // Create PSO to render silhouette outline when selecting bricks
             psoOutlineWriteStencilLayout = renderer->CreatePipelineLayout(LLGL::Parse("cbuffer(SceneView@2):vert"));
@@ -1500,12 +1534,17 @@ private:
             vsOutline = LoadVertexShader  ("BrickPlay", "VSBrickOutline");
             fsOutline = LoadFragmentShader("BrickPlay", "PSBrickOutline");
 
+            const LLGL::VertexAttribute outlineInputAttribs[] =
+            {
+                LLGL::VertexAttribute{ "position", LLGL::Format::RGB32Float, /*location:*/ 0, offsetof(BrickVertex, position), sizeof(BrickVertex), /*slot:*/ 0 },
+            };
+
             // Create PSO to write stencil to mask out pixels that are inside the silhouette
             LLGL::GraphicsPipelineDescriptor psoOutlineDesc;
             {
                 psoOutlineDesc.debugName                        = "EmulatedLineWidthPSO-WriteStencil";
                 psoOutlineDesc.pipelineLayout                   = psoOutlineWriteStencilLayout;
-                psoOutlineDesc.inputVertexAttribs               = vertexAttribs;
+                psoOutlineDesc.inputVertexAttribs               = outlineInputAttribs;
                 psoOutlineDesc.renderPass                       = swapChain->GetRenderPass();
 
                 // This PSO only renders a stencil value, so no fragment shader is provided
@@ -1526,17 +1565,28 @@ private:
             psoOutlineWriteStencil = renderer->CreatePipelineState(psoOutlineDesc);
             REPORT_PSO_ERRORS(psoOutlineWriteStencil);
 
+            // Increase outline width for silhouette depending on screen size
+            const LLGL::Display* primaryDisplay = LLGL::Display::GetPrimary();
+            const float silhouettePercent = (primaryDisplay != nullptr ? primaryDisplay->GetScale() : 1.0f);
+            const float silhouetteWidth = std::max<float>(Cfg::silhouetteWidth, Cfg::silhouetteWidth * silhouettePercent);
+            sceneView.outlineWidth = silhouetteWidth;
+
             // Create PSO to read stencil and write color output for silhouette
-            if (selectionRenderMode == SelectionRenderMode::NativeLineWidth)
+            const LLGL::VertexAttribute outlineSODrawInputAttribs[] =
+            {
+                LLGL::VertexAttribute{ "position", LLGL::Format::RGBA32Float, /*location:*/ 0, /*offset:*/ 0, /*stride:*/ sizeof(Gs::Vector4f), /*slot:*/ 0 },
+            };
+
+            if (selectionRenderMode == SelectionRenderMode::LineWidth)
             {
                 // Use native support for line width
                 psoOutlineWriteColorLayout = renderer->CreatePipelineLayout(LLGL::Parse("cbuffer(SceneView@2):vert:frag"));
 
                 psoOutlineDesc.pipelineLayout                   = psoOutlineWriteColorLayout;
-                psoOutlineDesc.rasterizer.lineWidth             = Cfg::silhouetteWidth;
+                psoOutlineDesc.rasterizer.lineWidth             = silhouetteWidth;
                 psoOutlineDesc.rasterizer.polygonMode           = LLGL::PolygonMode::Wireframe;
             }
-            else
+            else if (selectionRenderMode == SelectionRenderMode::GeometryShader)
             {
                 // Emulate line width using a geometry shader
                 gsOutline = LoadGeometryShader("BrickPlay", "GSBrickOutline");
@@ -1545,6 +1595,47 @@ private:
 
                 psoOutlineDesc.pipelineLayout                   = psoOutlineWriteColorLayout;
                 psoOutlineDesc.geometryShader                   = gsOutline;
+            }
+            else
+            {
+                // Emulate line width using a separate stream-output pass that expands each triangle into 9 triangles (27 vertices)
+                vsOutlineStreamOut      = LoadVertexShader("BrickPlay", "VSBrickOutlineStreamOut");
+                vsOutlineStreamOutDraw  = LoadVertexShader("BrickPlay", "VSBrickOutlineStreamOutDraw");
+
+                psoOutlineStreamOutLayout = renderer->CreatePipelineLayout(LLGL::Parse("cbuffer(SceneView@2):vert"));
+
+                const LLGL::VertexAttribute outlineSOInputAttribs[] =
+                {
+                    LLGL::VertexAttribute{ "posA", LLGL::Format::RGB32Float, /*location:*/ 0, 0 * sizeof(BrickVertex) + offsetof(BrickVertex, position), 3 * sizeof(BrickVertex), /*slot:*/ 0, /*instanceDivisor:*/ 1 },
+                    LLGL::VertexAttribute{ "posB", LLGL::Format::RGB32Float, /*location:*/ 1, 1 * sizeof(BrickVertex) + offsetof(BrickVertex, position), 3 * sizeof(BrickVertex), /*slot:*/ 0, /*instanceDivisor:*/ 1 },
+                    LLGL::VertexAttribute{ "posC", LLGL::Format::RGB32Float, /*location:*/ 2, 2 * sizeof(BrickVertex) + offsetof(BrickVertex, position), 3 * sizeof(BrickVertex), /*slot:*/ 0, /*instanceDivisor:*/ 1 },
+                };
+
+                LLGL::VertexAttribute outlineSOOutputAttribs[] =
+                {
+                    LLGL::VertexAttribute{ "SV_Position", LLGL::Format::RGBA32Float, /*location:*/ 0, /*instanceDivisor:*/ 0, LLGL::SystemValue::Position },
+                };
+                outlineSOOutputAttribs[0].stride = sizeof(Gs::Vector4f);
+
+                LLGL::GraphicsPipelineDescriptor psoOutlineSODesc;
+                {
+                    psoOutlineSODesc.debugName                  = "EmulatedLineWidthPSO-StreamOutput";
+                    psoOutlineSODesc.pipelineLayout             = psoOutlineStreamOutLayout;
+                    psoOutlineSODesc.inputVertexAttribs         = outlineSOInputAttribs;
+                    psoOutlineSODesc.outputVertexAttribs        = outlineSOOutputAttribs;
+                    psoOutlineSODesc.renderPass                 = swapChain->GetRenderPass();
+                    psoOutlineSODesc.vertexShader               = vsOutlineStreamOut;
+                    psoOutlineSODesc.primitiveTopology          = LLGL::PrimitiveTopology::TriangleList;
+                    psoOutlineSODesc.rasterizer.discardEnabled  = true;
+                }
+                psoOutlineStreamOut = renderer->CreatePipelineState(psoOutlineSODesc);
+                REPORT_PSO_ERRORS(psoOutlineStreamOut);
+
+                psoOutlineWriteColorLayout = renderer->CreatePipelineLayout(LLGL::Parse("cbuffer(SceneView@2):frag"));
+
+                psoOutlineDesc.pipelineLayout                   = psoOutlineWriteColorLayout;
+                psoOutlineDesc.inputVertexAttribs               = outlineSODrawInputAttribs;
+                psoOutlineDesc.vertexShader                     = vsOutlineStreamOutDraw;
             }
 
             {
@@ -2390,7 +2481,7 @@ private:
 
     // Returns the mesh information for the specified brick type with a preferred group.
     // If the preferred group is not available for the brick type, it falls back to the default group.
-    BrickMesh GetBrickMeshOrDefault(BrickId brickId, BrickGroup preferredGroup = BrickGroup_Default)
+    BrickMesh GetBrickMeshOrDefault(BrickId brickId, BrickGroup preferredGroup = BrickGroup_Default) const
     {
         if (preferredGroup != BrickGroup_Default)
         {
@@ -2401,38 +2492,26 @@ private:
         return BrickDictionary::Get().GetMesh(brickId);
     }
 
-    void RenderPreviewBrick(const PreviewBrick& previewBrick)
+    BrickMesh GetPreviewBrickMesh(const PreviewBrick& previewBrick) const
     {
         const bool isPreviewBrickTransparent = ColorPalette::Get().IsTransparent(previewInstance.colorIndex);
-        const BrickMesh mesh = GetBrickMeshOrDefault(previewBrick.id, isPreviewBrickTransparent ? BrickGroup_Transparent : BrickGroup_Default);
+        return GetBrickMeshOrDefault(previewBrick.id, isPreviewBrickTransparent ? BrickGroup_Transparent : BrickGroup_Default);
+    }
+
+    void RenderPreviewBrick(const PreviewBrick& previewBrick)
+    {
+        const BrickMesh mesh = GetPreviewBrickMesh(previewBrick);
         if (mesh.numVertices > 0)
             commands->Draw(mesh.numVertices, mesh.firstVertex);
     }
 
-    void RenderSilhouette(const BrickScene& scene, Brick brick)
+    void RenderSilhouette(const BrickMesh& visibleMesh)
     {
-        // Exit early if no instances have been allocated yet
-        LLGL::Buffer* instanceBuffer = scene.GetInstanceBuffer();
-        if (instanceBuffer == nullptr)
-            return;
-
-        const Instance* brickInstance = scene.GetBrickInstance(brick);
-        if (brickInstance == nullptr)
-            return;
-
-        const BrickMesh visibleMesh = BrickDictionary::Get().GetMesh(brick.GetId());
         if (visibleMesh.numVertices == 0)
             return;
 
-        const InstanceGroup& pickedGroup = scene.GetInstanceGroupById(brick.groupId);
-
-        // Bind vertex buffers for single instance. No need to rely on offset instancing support, just always use vertex buffer offset.
-        LLGL::VertexBufferView vertexBufferViews[] =
-        {
-            LLGL::VertexBufferView{ vertexAndPreviewInstanceBuffer },
-            LLGL::VertexBufferView{ instanceBuffer, 0, (pickedGroup.firstInstance + brick.groupInstance) * sizeof(Instance) },
-        };
-        commands->SetVertexBuffers(2, vertexBufferViews);
+        // Bind vertex buffer for brick model
+        commands->SetVertexBuffer(*vertexAndPreviewInstanceBuffer);
 
         // First render stencil reference to mask out pixels inside the silhouette. This is the regular brick model.
         commands->PushDebugGroup("RenderSilhouetteStencil");
@@ -2444,15 +2523,50 @@ private:
         }
         commands->PopDebugGroup();
 
-        // Now render silhouette by rendering with a wireframe model with thick lines
-        commands->PushDebugGroup("RenderSilhouetteColor");
+        if (selectionRenderMode == SelectionRenderMode::StreamOutput)
         {
-            LLGL_VERIFY(psoOutlineWriteColor != nullptr);
-            commands->SetPipelineState(*psoOutlineWriteColor);
-            commands->SetResource(0, *sceneViewCbuffer);
-            commands->Draw(visibleMesh.numVertices, visibleMesh.firstVertex);
+            const std::uint32_t numTriangles        = visibleMesh.numVertices / 3;
+            const std::uint32_t numOutlineVertices  = numTriangles * 27;
+
+            // Generate thick wireframe geometry into the stream-output buffer
+            commands->PushDebugGroup("RenderSilhouetteStreamOutput");
+            {
+                LLGL_VERIFY(psoOutlineStreamOut != nullptr);
+                LLGL_VERIFY(outlineStreamOutputBuffer != nullptr);
+                commands->SetPipelineState(*psoOutlineStreamOut);
+                commands->SetResource(0, *sceneViewCbuffer);
+                commands->SetVertexBuffer(*vertexAndPreviewInstanceBuffer, 3 * sizeof(BrickVertex), visibleMesh.firstVertex * sizeof(BrickVertex));
+                commands->BeginStreamOutput(1, &outlineStreamOutputBuffer);
+                {
+                    commands->DrawInstanced(27, 0, numTriangles);
+                }
+                commands->EndStreamOutput();
+            }
+            commands->PopDebugGroup();
+
+            // Render silhouette from the generated stream-output buffer
+            commands->PushDebugGroup("RenderSilhouetteColor");
+            {
+                LLGL_VERIFY(psoOutlineWriteColor != nullptr);
+                commands->SetPipelineState(*psoOutlineWriteColor);
+                commands->SetResource(0, *sceneViewCbuffer);
+                commands->SetVertexBuffer(*outlineStreamOutputBuffer);
+                commands->Draw(numOutlineVertices, 0);
+            }
+            commands->PopDebugGroup();
         }
-        commands->PopDebugGroup();
+        else
+        {
+            // Now render silhouette by rendering with a wireframe model with thick lines
+            commands->PushDebugGroup("RenderSilhouetteColor");
+            {
+                LLGL_VERIFY(psoOutlineWriteColor != nullptr);
+                commands->SetPipelineState(*psoOutlineWriteColor);
+                commands->SetResource(0, *sceneViewCbuffer);
+                commands->Draw(visibleMesh.numVertices, visibleMesh.firstVertex);
+            }
+            commands->PopDebugGroup();
+        }
     }
 
     void TransformSceneViewForThumbnail(BrickId brickId, GridRotation gridRotation, float viewRotation, SceneView& outView)
@@ -4047,7 +4161,7 @@ private:
             ProcessInputPointer(pointerIndex, dt);
     }
 
-    void UpdateSceneView()
+    void UpdateSceneView(bool isPreviewBrickVisible)
     {
         camera.UpdateTransform();
 
@@ -4066,6 +4180,16 @@ private:
         const LLGL::Extent2D& viewportSize = swapChain->GetResolution();
         sceneView.viewportSize[0]   = static_cast<float>(viewportSize.width);
         sceneView.viewportSize[1]   = static_cast<float>(viewportSize.height);
+
+        if (!isPreviewBrickVisible && user.pickedBrick)
+        {
+            if (const Instance* pickedInstance = currentScene->GetBrickInstance(user.pickedBrick))
+            {
+                sceneView.wMatrixPreviewBrick.LoadIdentity();
+                Gs::Translate(sceneView.wMatrixPreviewBrick, pickedInstance->GetScaledPos());
+                Gs::RotateY(sceneView.wMatrixPreviewBrick, Gs::Deg2Rad(ToDegrees(pickedInstance->gridRotation)));
+            }
+        }
 
         // Update inverse view-projection matrix to displace depth values for parallax occlusion displacement
         sceneView.vpMatrixInv           = sceneView.vpMatrix.Inverse();
@@ -4124,7 +4248,7 @@ private:
         if (isPreviewBrickVisible)
             AnimatePreviewBrick(dt);
 
-        UpdateSceneView();
+        UpdateSceneView(isPreviewBrickVisible);
 
         const bool isPreviewBrickTransparent = ColorPalette::Get().IsTransparent(previewInstance.colorIndex);
 
@@ -4215,13 +4339,24 @@ private:
                 }
                 commands->PopDebugGroup();
 
-                if (selectionRenderMode != SelectionRenderMode::Simplified && user.pickedBrick)
+                if (selectionRenderMode != SelectionRenderMode::None)
                 {
-                    commands->PushDebugGroup("RenderSilhouette");
+                    if (isPreviewBrickVisible)
                     {
-                        RenderSilhouette(*currentScene, user.pickedBrick);
+                        commands->PushDebugGroup("RenderPreviewBrickSilhouette");
+                        {
+                            RenderSilhouette(GetPreviewBrickMesh(viewOptions.previewBrick));
+                        }
+                        commands->PopDebugGroup();
                     }
-                    commands->PopDebugGroup();
+                    else if (user.pickedBrick)
+                    {
+                        commands->PushDebugGroup("RenderSelectedBrickSilhouette");
+                        {
+                            RenderSilhouette(BrickDictionary::Get().GetMesh(user.pickedBrick.GetId()));
+                        }
+                        commands->PopDebugGroup();
+                    }
                 }
 
                 if (viewOptions.showMenu)

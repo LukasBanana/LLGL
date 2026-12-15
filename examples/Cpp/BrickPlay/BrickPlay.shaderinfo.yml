@@ -101,14 +101,19 @@ sources:
         profile: "ps_4_0"
         targets: [glsl140core, glsl300es]
 
-        # Only translate outline shaders for Desktop OpenGL and Vulkan, where line width rendering is supported.
-        # Other backends need to fallback to simplified highlighted rendering.
+        # Outline shaders: Desktop OpenGL uses native line width, while GLES/WebGL uses stream-output emulation.
       - entry: "VSBrickOutline"
         profile: "vs_4_0"
-        targets: [glsl140core]
+        targets: [glsl140core, glsl300es]
+      - entry: "VSBrickOutlineStreamOut"
+        profile: "vs_4_0"
+        targets: [glsl140core, glsl300es]
+      - entry: "VSBrickOutlineStreamOutDraw"
+        profile: "vs_4_0"
+        targets: [glsl140core, glsl300es]
       - entry: "PSBrickOutline"
         profile: "ps_4_0"
-        targets: [glsl140core]
+        targets: [glsl140core, glsl300es]
 
   - source: "BrickPlay.hlsl"
     permutation:
