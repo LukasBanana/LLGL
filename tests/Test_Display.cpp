@@ -9,7 +9,7 @@
 #include <LLGL/Log.h>
 #include <thread>
 #include <chrono>
-
+#include <cstdlib>
 
 int main(int argc, char* argv[])
 {
