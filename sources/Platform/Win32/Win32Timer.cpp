@@ -11,7 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
-
+#include <cmath>
 
 namespace LLGL
 {
