@@ -4396,6 +4396,7 @@ AABB3i              KDTreeNode::rootAABB;
 
 // Static member definitions required for ODR-used values prior to C++17
 constexpr float         Cfg::silhouetteColor[3];
+constexpr float         Cfg::silhouetteWidth;
 constexpr float         Cfg::uiThumbnailMinVolumeSize;
 constexpr std::uint8_t  Cfg::uiThumbstickBgOpacity;
 constexpr float         Cfg::animMaxTimeStep;

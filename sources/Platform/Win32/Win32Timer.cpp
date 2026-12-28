@@ -13,6 +13,7 @@
 #include <mutex>
 #include <cmath>
 
+
 namespace LLGL
 {
 
