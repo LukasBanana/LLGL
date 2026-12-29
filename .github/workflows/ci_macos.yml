@@ -9,6 +9,7 @@ on:
 jobs:
   build_macos:
     strategy:
+      max-parallel: 2
       matrix:
         lib: [Shared, Static]
         config: [Release, Debug]
