@@ -122,6 +122,18 @@ class VKCommandBuffer final : public CommandBufferTier1
             VkPipelineStageFlags    dstStageMask
         );
 
+        // Records a global memory barrier; must be called outside a render pass or while it is paused.
+        void RecordMemoryBarrier(
+            VkAccessFlags           srcAccessMask,
+            VkAccessFlags           dstAccessMask,
+            VkPipelineStageFlags    srcStageMask,
+            VkPipelineStageFlags    dstStageMask
+        );
+
+        // Records barriers to synchronize buffer transfer commands (copy and fill) with previous and subsequent commands.
+        void RecordPreTransferBarrier();
+        void RecordPostTransferBarrier();
+
         // Returns true if a barrier can be recorded now, i.e. outside a render pass or by pausing the current one.
         bool CanSubmitBarrier() const;
 

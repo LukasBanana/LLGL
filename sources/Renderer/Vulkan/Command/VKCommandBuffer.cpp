@@ -261,14 +261,16 @@ void VKCommandBuffer::CopyBuffer(
         region.size         = static_cast<VkDeviceSize>(size);
     }
 
-    if (IsInsideRenderPass())
-    {
+    const bool isInsideRenderPass = IsInsideRenderPass();
+    if (isInsideRenderPass)
         PauseRenderPass();
-        vkCmdCopyBuffer(commandBuffer_, srcBufferVK.GetVkBuffer(), dstBufferVK.GetVkBuffer(), 1, &region);
+
+    RecordPreTransferBarrier();
+    vkCmdCopyBuffer(commandBuffer_, srcBufferVK.GetVkBuffer(), dstBufferVK.GetVkBuffer(), 1, &region);
+    RecordPostTransferBarrier();
+
+    if (isInsideRenderPass)
         ResumeRenderPass();
-    }
-    else
-        vkCmdCopyBuffer(commandBuffer_, srcBufferVK.GetVkBuffer(), dstBufferVK.GetVkBuffer(), 1, &region);
 }
 
 void VKCommandBuffer::CopyBufferFromTexture(
@@ -335,14 +337,16 @@ void VKCommandBuffer::FillBuffer(
     }
 
     /* Encode fill buffer command */
-    if (IsInsideRenderPass())
-    {
+    const bool isInsideRenderPass = IsInsideRenderPass();
+    if (isInsideRenderPass)
         PauseRenderPass();
-        vkCmdFillBuffer(commandBuffer_, dstBufferVK.GetVkBuffer(), offset, size, value);
+
+    RecordPreTransferBarrier();
+    vkCmdFillBuffer(commandBuffer_, dstBufferVK.GetVkBuffer(), offset, size, value);
+    RecordPostTransferBarrier();
+
+    if (isInsideRenderPass)
         ResumeRenderPass();
-    }
-    else
-        vkCmdFillBuffer(commandBuffer_, dstBufferVK.GetVkBuffer(), offset, size, value);
 }
 
 void VKCommandBuffer::CopyTexture(
@@ -1699,6 +1703,22 @@ void VKCommandBuffer::SubmitMemoryBarrier(
     VkPipelineStageFlags    srcStageMask,
     VkPipelineStageFlags    dstStageMask)
 {
+    const bool isInsideRenderPass = IsInsideRenderPass();
+    if (isInsideRenderPass)
+        PauseRenderPass();
+
+    RecordMemoryBarrier(srcAccessMask, dstAccessMask, srcStageMask, dstStageMask);
+
+    if (isInsideRenderPass)
+        ResumeRenderPass();
+}
+
+void VKCommandBuffer::RecordMemoryBarrier(
+    VkAccessFlags           srcAccessMask,
+    VkAccessFlags           dstAccessMask,
+    VkPipelineStageFlags    srcStageMask,
+    VkPipelineStageFlags    dstStageMask)
+{
     VkMemoryBarrier barrier;
     {
         barrier.sType           = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
@@ -1706,15 +1726,29 @@ void VKCommandBuffer::SubmitMemoryBarrier(
         barrier.srcAccessMask   = srcAccessMask;
         barrier.dstAccessMask   = dstAccessMask;
     }
-
-    const bool isInsideRenderPass = IsInsideRenderPass();
-    if (isInsideRenderPass)
-        PauseRenderPass();
-
     vkCmdPipelineBarrier(commandBuffer_, srcStageMask, dstStageMask, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+}
 
-    if (isInsideRenderPass)
-        ResumeRenderPass();
+void VKCommandBuffer::RecordPreTransferBarrier()
+{
+    /* Previous commands may have written or still read the transfer source and destination, e.g. atomic counters or indirect arguments */
+    RecordMemoryBarrier(
+        VK_ACCESS_MEMORY_WRITE_BIT,
+        VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT
+    );
+}
+
+void VKCommandBuffer::RecordPostTransferBarrier()
+{
+    /* Transfer results can be consumed by any subsequent command, including indirect arguments and other transfers */
+    RecordMemoryBarrier(
+        VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT
+    );
 }
 
 bool VKCommandBuffer::CanSubmitBarrier() const
