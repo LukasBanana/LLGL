@@ -168,7 +168,7 @@ static void BuildPushConstantRanges(
     }
 
     /* Remove empty stage ranges */
-    RemoveFromListIf(
+    RemoveAllFromListIf(
         outStageRanges,
         [](const VkPushConstantRange& range) -> bool
         {
