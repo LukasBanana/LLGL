@@ -22,6 +22,7 @@
 #include "../RenderState/VKDescriptorCache.h"
 #include "../RenderState/VKPipelineLayout.h"
 #include "../RenderState/VKQueryHeap.h"
+#include <LLGL/Container/SmallVector.h>
 #include <vector>
 
 
@@ -200,6 +201,7 @@ class VKCommandBuffer final : public CommandBufferTier1
 
         VKSwapChain*                    boundSwapChain_                                 = nullptr;
         std::uint32_t                   currentColorBuffer_                             = 0;
+        SmallVector<VKSwapChain*, 2>    swapChainsToSync_;                                          // Swap-chains whose acquired image is accessed by this command buffer
 
         VkRenderPass                    renderPass_                                     = VK_NULL_HANDLE; // primary render pass
         VkRenderPass                    secondaryRenderPass_                            = VK_NULL_HANDLE; // to pause/resume render pass (load and store content)

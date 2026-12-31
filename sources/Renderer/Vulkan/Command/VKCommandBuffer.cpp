@@ -29,6 +29,7 @@
 #include <LLGL/Utils/ForRange.h>
 #include <LLGL/Constants.h>
 #include <LLGL/TypeInfo.h>
+#include <algorithm>
 #include <cstddef>
 
 #include <LLGL/Backend/Vulkan/NativeHandle.h>
@@ -166,15 +167,28 @@ VkResult VKCommandBuffer::SubmitToQueue(VKSharedCommandQueue& cmdQueue)
     /* Flush and get fence to ensure command buffer can be submitted */
     VkFence fence = commandBufferRing_.GetQueueSubmitFenceAndFlush();
 
+    /* Wait until the swap-chain images this command buffer renders into have been acquired */
+    SmallVector<VkSemaphore, 2>             waitSemaphores;
+    SmallVector<VkPipelineStageFlags, 2>    waitStages;
+    for (VKSwapChain* swapChain : swapChainsToSync_)
+    {
+        VkSemaphore imageAvailableSemaphore = swapChain->ConsumeImageAvailableSemaphore();
+        if (imageAvailableSemaphore != VK_NULL_HANDLE)
+        {
+            waitSemaphores.push_back(imageAvailableSemaphore);
+            waitStages.push_back(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT);
+        }
+    }
+
     VkCommandBuffer cmdBuffers[2];
 
     VkSubmitInfo submitInfo;
     {
         submitInfo.sType                = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submitInfo.pNext                = nullptr;
-        submitInfo.waitSemaphoreCount   = 0;
-        submitInfo.pWaitSemaphores      = nullptr;
-        submitInfo.pWaitDstStageMask    = 0;
+        submitInfo.waitSemaphoreCount   = static_cast<std::uint32_t>(waitSemaphores.size());
+        submitInfo.pWaitSemaphores      = waitSemaphores.data();
+        submitInfo.pWaitDstStageMask    = waitStages.data();
         if (isAnyQueryReset_)
         {
             /* Submit command buffer for resetting query pools first, then the primary command buffer, and synchronize with event signal */
@@ -782,6 +796,8 @@ void VKCommandBuffer::BeginRenderPass(
         /* Store information about framebuffer attachments */
         boundSwapChain_                 = &swapChainVK;
         currentColorBuffer_             = swapChainVK.TranslateSwapIndex(swapBufferIndex);
+        if (std::find(swapChainsToSync_.begin(), swapChainsToSync_.end(), &swapChainVK) == swapChainsToSync_.end())
+            swapChainsToSync_.push_back(&swapChainVK);
         renderPass_                     = swapChainVK.GetSwapChainRenderPass().GetVkRenderPass();
         secondaryRenderPass_            = swapChainVK.GetSecondaryVkRenderPass();
         framebuffer_                    = swapChainVK.GetVkFramebuffer(currentColorBuffer_);
@@ -1810,6 +1826,7 @@ void VKCommandBuffer::ResetRecordStatesBegin()
     pendingStorageWriteStages_              = 0;
     hasPendingStreamOutputBarrier_          = false;
     isStreamOutputActive_                   = false;
+    swapChainsToSync_.clear();
 }
 
 void VKCommandBuffer::ResetRecordStatesEnd()

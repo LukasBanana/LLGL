@@ -110,21 +110,22 @@ void VKSwapChain::Present()
         return;
     }
 
-    /* Initialize semaphores */
-    VkPipelineStageFlags waitStages[] = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
+    /* Only wait for the acquired image if no command buffer has waited for it, e.g. when nothing was rendered into the swap-chain */
+    VkSemaphore             imageAvailableSemaphore = ConsumeImageAvailableSemaphore();
+    VkPipelineStageFlags    waitStages[]            = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
 
     /* Submit signal semaphore to graphics queue */
     VkSubmitInfo submitInfo;
     {
         submitInfo.sType                = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submitInfo.pNext                = nullptr;
-        submitInfo.waitSemaphoreCount   = 1;
-        submitInfo.pWaitSemaphores      = imageAvailableSemaphore_[currentFrameInFlight_].GetAddressOf();
+        submitInfo.waitSemaphoreCount   = (imageAvailableSemaphore != VK_NULL_HANDLE ? 1u : 0u);
+        submitInfo.pWaitSemaphores      = &imageAvailableSemaphore;
         submitInfo.pWaitDstStageMask    = waitStages;
         submitInfo.commandBufferCount   = 0;
         submitInfo.pCommandBuffers      = nullptr;
         submitInfo.signalSemaphoreCount = 1;
-        submitInfo.pSignalSemaphores    = renderFinishedSemaphore_[currentFrameInFlight_].GetAddressOf();
+        submitInfo.pSignalSemaphores    = renderFinishedSemaphore_[currentColorBuffer_].GetAddressOf();
     }
     VkResult result = graphicsQueue_->Submit(submitInfo, inFlightFences_[currentFrameInFlight_]);
     VKThrowIfFailed(result, "failed to submit semaphore to Vulkan graphics queue");
@@ -135,7 +136,7 @@ void VKSwapChain::Present()
         presentInfo.sType               = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
         presentInfo.pNext               = nullptr;
         presentInfo.waitSemaphoreCount  = 1;
-        presentInfo.pWaitSemaphores     = renderFinishedSemaphore_[currentFrameInFlight_].GetAddressOf();
+        presentInfo.pWaitSemaphores     = renderFinishedSemaphore_[currentColorBuffer_].GetAddressOf();
         presentInfo.swapchainCount      = 1;
         presentInfo.pSwapchains         = swapChain_.GetAddressOf();
         presentInfo.pImageIndices       = &currentColorBuffer_;
@@ -195,6 +196,9 @@ bool VKSwapChain::SetVsyncInterval(std::uint32_t vsyncInterval)
     /* Recreate swap-chain with new vsnyc settings */
     if (vsyncInterval_ != vsyncInterval)
     {
+        /* Wait until graphics queue is idle before swap-chain images, semaphores, and fences are destroyed and recreated */
+        graphicsQueue_->WaitIdle();
+
         CreateSwapChain(GetResolution(), vsyncInterval);
         CreateSwapChainFramebuffers();
         vsyncInterval_ = vsyncInterval;
@@ -210,6 +214,16 @@ std::uint32_t VKSwapChain::TranslateSwapIndex(std::uint32_t swapBufferIndex) con
         return currentColorBuffer_;
     else
         return std::min(swapBufferIndex, numColorBuffers_ - 1);
+}
+
+VkSemaphore VKSwapChain::ConsumeImageAvailableSemaphore()
+{
+    if (!isImageAvailableSemaphorePending_)
+        return VK_NULL_HANDLE;
+
+    /* A binary semaphore must only be waited on once per signal */
+    isImageAvailableSemaphorePending_ = false;
+    return imageAvailableSemaphore_[currentFrameInFlight_].Get();
 }
 
 bool VKSwapChain::HasDepthStencilBuffer() const
@@ -839,9 +853,12 @@ void VKSwapChain::AcquireNextColorBuffer()
     */
     if (result == VK_ERROR_OUT_OF_DATE_KHR)
     {
-        swapChainOutOfDate_ = true;
+        swapChainOutOfDate_                 = true;
+        isImageAvailableSemaphorePending_   = false;
         return;
     }
+
+    isImageAvailableSemaphorePending_ = true;
 
     LLGL_ASSERT(
         currentColorBuffer_ < numColorBuffers_,

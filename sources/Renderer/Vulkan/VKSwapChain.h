@@ -83,6 +83,9 @@ class VKSwapChain final : public SwapChain
         // Returns true if this swap-chain has multi-sampling enabled.
         bool HasMultiSampling() const;
 
+        // Returns the semaphore signaled by acquiring the current image, or VK_NULL_HANDLE if a previous queue submission already waits on it.
+        VkSemaphore ConsumeImageAvailableSemaphore();
+
         // Copies the specified backbuffer into the destination image.
         void CopyImage(
             VKCommandContext&       context,
@@ -154,6 +157,7 @@ class VKSwapChain final : public SwapChain
         std::uint32_t                       currentFrameInFlight_                       = 0; // current index for maximum frames in flight
         std::uint32_t                       vsyncInterval_                              = 0;
         bool                                swapChainOutOfDate_                         = false; // set when acquire/present report the swap-chain as stale
+        bool                                isImageAvailableSemaphorePending_           = false; // true until a queue submission waits on the image-available semaphore
 
         VKRenderPass                        secondaryRenderPass_;
         VkFormat                            depthStencilFormat_                         = VK_FORMAT_UNDEFINED;
@@ -163,9 +167,9 @@ class VKSwapChain final : public SwapChain
         VKSharedCommandQueueSPtr            graphicsQueue_;
         VkQueue                             presentQueue_                               = VK_NULL_HANDLE;
 
-        std::vector<VKPtr<VkSemaphore>>     imageAvailableSemaphore_;
-        std::vector<VKPtr<VkSemaphore>>     renderFinishedSemaphore_;
-        std::vector<VKPtr<VkFence>>         inFlightFences_;
+        std::vector<VKPtr<VkSemaphore>>     imageAvailableSemaphore_;   // Indexed by frame in flight
+        std::vector<VKPtr<VkSemaphore>>     renderFinishedSemaphore_;   // Indexed by swap-chain image, since presentation is not covered by the in-flight fences
+        std::vector<VKPtr<VkFence>>         inFlightFences_;            // Indexed by frame in flight
 
 };
 
