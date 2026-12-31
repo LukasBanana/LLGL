@@ -312,7 +312,8 @@ static VkResult CreateVkRenderPass2WithDepthStencilResolve(
     const VkAttachmentReference*    resolveAttachmentsRefs,
     const VkAttachmentReference&    depthStencilAttachmentRef,
     const VkAttachmentReference&    depthStencilResolveAttachmentRef,
-    const VkSubpassDependency&      subpassDep,
+    const VkSubpassDependency*      subpassDeps,
+    std::uint32_t                   numSubpassDeps,
     std::uint32_t                   viewMask,
     ResolveMode                     depthResolveMode,
     ResolveMode                     stencilResolveMode,
@@ -365,17 +366,20 @@ static VkResult CreateVkRenderPass2WithDepthStencilResolve(
         subpassDesc2.pPreserveAttachments       = nullptr;
     }
 
-    VkSubpassDependency2KHR subpassDep2 = {};
+    VkSubpassDependency2KHR subpassDeps2[2] = {};
+    LLGL_ASSERT(numSubpassDeps <= 2);
+    for_range(i, numSubpassDeps)
     {
+        VkSubpassDependency2KHR& subpassDep2 = subpassDeps2[i];
         subpassDep2.sType           = VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2_KHR;
         subpassDep2.pNext           = nullptr;
-        subpassDep2.srcSubpass      = subpassDep.srcSubpass;
-        subpassDep2.dstSubpass      = subpassDep.dstSubpass;
-        subpassDep2.srcStageMask    = subpassDep.srcStageMask;
-        subpassDep2.dstStageMask    = subpassDep.dstStageMask;
-        subpassDep2.srcAccessMask   = subpassDep.srcAccessMask;
-        subpassDep2.dstAccessMask   = subpassDep.dstAccessMask;
-        subpassDep2.dependencyFlags = subpassDep.dependencyFlags;
+        subpassDep2.srcSubpass      = subpassDeps[i].srcSubpass;
+        subpassDep2.dstSubpass      = subpassDeps[i].dstSubpass;
+        subpassDep2.srcStageMask    = subpassDeps[i].srcStageMask;
+        subpassDep2.dstStageMask    = subpassDeps[i].dstStageMask;
+        subpassDep2.srcAccessMask   = subpassDeps[i].srcAccessMask;
+        subpassDep2.dstAccessMask   = subpassDeps[i].dstAccessMask;
+        subpassDep2.dependencyFlags = subpassDeps[i].dependencyFlags;
         subpassDep2.viewOffset      = 0; // All views depend on the same source view; matches the version-1 path
     }
 
@@ -388,8 +392,8 @@ static VkResult CreateVkRenderPass2WithDepthStencilResolve(
         createInfo2.pAttachments            = attachmentDescs2;
         createInfo2.subpassCount            = 1;
         createInfo2.pSubpasses              = (&subpassDesc2);
-        createInfo2.dependencyCount         = 1;
-        createInfo2.pDependencies           = (&subpassDep2);
+        createInfo2.dependencyCount         = numSubpassDeps;
+        createInfo2.pDependencies           = subpassDeps2;
         createInfo2.correlatedViewMaskCount = (viewMask != 0 ? 1u : 0u);
         createInfo2.pCorrelatedViewMasks    = (viewMask != 0 ? (&viewMask) : nullptr);
     }
@@ -548,16 +552,29 @@ void VKRenderPass::CreateVkRenderPassWithDescriptors(
         subpassDesc.pPreserveAttachments    = nullptr;
     }
 
-    /* Initialize sub-pass dependency */
-    VkSubpassDependency subpassDep;
+    /*
+    Initialize sub-pass dependencies so render targets can be written after previous reads/writes and sampled by subsequent commands,
+    since textures bound via SetResource() do not get any implicit render-target-to-sampled barrier otherwise.
+    */
+    VkSubpassDependency subpassDeps[2];
     {
-        subpassDep.srcSubpass       = VK_SUBPASS_EXTERNAL;
-        subpassDep.dstSubpass       = 0;
-        subpassDep.srcStageMask     = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT; //VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT
-        subpassDep.dstStageMask     = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        subpassDep.srcAccessMask    = 0;
-        subpassDep.dstAccessMask    = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        subpassDep.dependencyFlags  = 0;
+        /* Wait for previous commands that read or wrote the attachments (incl. swap-chain image acquisition at color output stage) */
+        subpassDeps[0].srcSubpass       = VK_SUBPASS_EXTERNAL;
+        subpassDeps[0].dstSubpass       = 0;
+        subpassDeps[0].srcStageMask     = VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+        subpassDeps[0].dstStageMask     = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        subpassDeps[0].srcAccessMask    = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        subpassDeps[0].dstAccessMask    = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        subpassDeps[0].dependencyFlags  = 0;
+
+        /* Make attachment writes visible to subsequent shader and transfer reads */
+        subpassDeps[1].srcSubpass       = 0;
+        subpassDeps[1].dstSubpass       = VK_SUBPASS_EXTERNAL;
+        subpassDeps[1].srcStageMask     = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        subpassDeps[1].dstStageMask     = VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+        subpassDeps[1].srcAccessMask    = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        subpassDeps[1].dstAccessMask    = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+        subpassDeps[1].dependencyFlags  = 0;
     }
 
     /*
@@ -589,7 +606,8 @@ void VKRenderPass::CreateVkRenderPassWithDescriptors(
                 (numColorAttachments > 0 ? resolveAttachmentsRefs : nullptr),
                 depthStencilAttachmentRef,
                 depthStencilResolveAttachmentRef,
-                subpassDep,
+                subpassDeps,
+                2,
                 viewMask,
                 depthResolveMode,
                 stencilResolveMode,
@@ -629,8 +647,8 @@ void VKRenderPass::CreateVkRenderPassWithDescriptors(
         createInfo.pAttachments     = sanitizedAttachmentDescs.data();
         createInfo.subpassCount     = 1;
         createInfo.pSubpasses       = (&subpassDesc);
-        createInfo.dependencyCount  = 1;
-        createInfo.pDependencies    = (&subpassDep);
+        createInfo.dependencyCount  = 2;
+        createInfo.pDependencies    = subpassDeps;
     }
     VkResult result = vkCreateRenderPass(device, &createInfo, nullptr, renderPass_.ReleaseAndGetAddressOf());
     VKThrowIfFailed(result, "failed to create Vulkan render pass");
