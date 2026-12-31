@@ -149,18 +149,17 @@ static int GuardedMain(int argc, char* argv[])
     long stdOutFlags = 0;
 
     if (HasProgramArgument(argc, argv, "-c") || HasProgramArgument(argc, argv, "--color"))
-        stdOutFlags |= LLGL::Log::StdOutFlags::Colored;
+        stdOutFlags |= (LLGL::Log::StdOutFlags::Colored | LLGL::Log::StdOutFlags::Debug);
 
-    Log::RegisterCallbackStd(stdOutFlags);
+    Log::RegisterCallbackStd(stdOutFlags, LLGL::Log::ColorFlags::BrightPink);
 
-    #if _WIN32
+    // Register log callback to always forward all log output to the OS debug log when a debugger is present
     Log::RegisterCallback(
         [](Log::ReportType type, const char* text, void* userData) -> void
         {
-            ::OutputDebugStringA(text);
+            Log::Debugf("%s", text);
         }
     );
-    #endif
 
     // If -h or --help is specified, only print help documentation and exit
     if (HasProgramArgument(argc, argv, "-h") || HasProgramArgument(argc, argv, "--help"))

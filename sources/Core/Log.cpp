@@ -65,6 +65,8 @@ struct LogState
     std::mutex                              lock;
     UnorderedUniquePtrVector<LogListener>   listeners;
     LogListenerPtr                          listenerStd;
+    ColorCodes                              debugColors;
+    bool                                    forwardDebugToStderr = false;
 };
 
 class TrivialLock
@@ -103,7 +105,7 @@ static void PostReport(ReportType type, const char* text, const ColorCodes& colo
 {
     std::lock_guard<std::mutex> guard{ g_logState.lock };
 
-    if (type != ReportType::Debug)
+    if (type != ReportType::Debug || g_logState.forwardDebugToStderr)
     {
         if (LogListener* listenerStd = g_logState.listenerStd.get())
             listenerStd->Invoke(type, text, colors);
@@ -159,15 +161,18 @@ LLGL_EXPORT void Errorf(const ColorCodes& colors, const char* format, ...)
 
 LLGL_EXPORT void Debugf(const char* format, ...)
 {
+    /*
+    Actual debug output is forwarded to platform specific output directly, not through event listeners.
+    This should always be called, so that event listeners can forward other report types to the OS debug log from within the callbacks.
+    */
+    std::string str;
+    LLGL_STRING_PRINTF(str, format);
+    DebugPrint(str.c_str());
+
     if (!g_logRecursionLock)
     {
         std::lock_guard<TrivialLock> guard{ g_logRecursionLock };
-        std::string str;
-        LLGL_STRING_PRINTF(str, format);
-
-        /* Actual debug output is forwarded to platform specific output directly, not through event listeners */
-        DebugPrint(str.c_str());
-        PostReport(ReportType::Debug, str.c_str());
+        PostReport(ReportType::Debug, str.c_str(), g_logState.debugColors);
     }
 }
 
@@ -240,18 +245,39 @@ static void StandardOutputReportCallbackExt(ReportType type, const char* text, v
     }
 }
 
-LLGL_EXPORT LogHandle RegisterCallbackStd(long stdOutFlags)
+LLGL_EXPORT LogHandle RegisterCallbackStd(long stdOutFlags, ColorCodes debugColors)
 {
     if (!g_logRecursionLock)
     {
         std::lock_guard<std::mutex> guard{ g_logState.lock };
-        if (g_logState.listenerStd.get() == nullptr)
+
+        if (LogListener* listener = g_logState.listenerStd.get())
         {
+            /* Update callbacks if the standard event listener already exists */
+            if ((stdOutFlags & StdOutFlags::Colored) != 0)
+            {
+                listener->callback      = nullptr;
+                listener->callbackExt   = StandardOutputReportCallbackExt;
+            }
+            else
+            {
+                listener->callback      = StandardOutputReportCallback;
+                listener->callbackExt   = nullptr;
+            }
+        }
+        else
+        {
+            /* Allocate the initial standard listener */
             if ((stdOutFlags & StdOutFlags::Colored) != 0)
                 g_logState.listenerStd = MakeUnique<LogListener>(StandardOutputReportCallbackExt);
             else
                 g_logState.listenerStd = MakeUnique<LogListener>(StandardOutputReportCallback);
         }
+
+        /* Update additional flags */
+        g_logState.forwardDebugToStderr = ((stdOutFlags & StdOutFlags::Debug) != 0);
+        g_logState.debugColors          = debugColors;
+
         return reinterpret_cast<LogHandle>(g_logState.listenerStd.get());
     }
     return LogHandle{};

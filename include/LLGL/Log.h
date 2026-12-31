@@ -71,6 +71,9 @@ struct StdOutFlags
     {
         //! Enables color output. By default, no color is printed to the standard output.
         Colored = (1 << 0),
+
+        //! Also forward debug logs to the standard output. By default, the standard output only receives logs from Printf and Errorf.
+        Debug   = (1 << 1),
     };
 };
 
@@ -300,7 +303,7 @@ this function only returns the previously registered handle that is associated w
 \see RegisterCallbackReport
 \see StdOutFlags
 */
-LLGL_EXPORT LogHandle RegisterCallbackStd(long stdOutFlags = 0);
+LLGL_EXPORT LogHandle RegisterCallbackStd(long stdOutFlags = 0, ColorCodes debugColors = {});
 
 /**
 \brief Unregisters the specified handle from the log output.
