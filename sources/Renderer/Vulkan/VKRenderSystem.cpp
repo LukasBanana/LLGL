@@ -1022,7 +1022,7 @@ void VKRenderSystem::CreateInstance(const RendererConfigurationVulkan* config)
 // the application cannot fix. This handles only errors NOT tied to a command buffer (e.g. object creation);
 // errors recorded into / submitted with a command buffer are attributed precisely by command-buffer ownership
 // in ShouldBreakOnValidationError below, so they don't need per-VUID entries here. The message is still logged
-// through DebugPuts so real problems remain visible. Remove entries once the runtimes ship a fix.
+// through Log::Debugf() so real problems remain visible. Remove entries once the runtimes ship a fix.
 static bool IsKnownXrRuntimeNonCommandFalsePositive(const char* message)
 {
     if (message == nullptr)
@@ -1118,7 +1118,7 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL VKDebugUtilsCallback(
     if (callbackData == nullptr || callbackData->pMessage == nullptr)
         return VK_FALSE;
 
-    DebugPuts(callbackData->pMessage);
+    Log::Debugf("%s\n", callbackData->pMessage);
 
     if ((messageSeverity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0)
     {

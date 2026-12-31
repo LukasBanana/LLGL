@@ -21,20 +21,19 @@ namespace LLGL
 {
 
 
-LLGL_EXPORT void DebugPuts(const char* text)
+LLGL_EXPORT void DebugPrint(const char* text)
 {
     #ifdef LLGL_DEBUG
     if (IsDebuggerPresent())
     {
         /* Print to Visual Debugger */
         OutputDebugStringA(text);
-        OutputDebugStringA("\n");
     }
     else
     #endif
     {
         /* Print to standard error stream */
-        ::fprintf(stderr, "%s\n", text);
+        ::fprintf(stderr, "%s", text);
     }
 }
 

@@ -13,9 +13,9 @@ namespace LLGL
 {
 
 
-LLGL_EXPORT void DebugPuts(const char* text)
+LLGL_EXPORT void DebugPrint(const char* text)
 {
-    ::fprintf(stderr, "%s\n", text);
+    ::fprintf(stderr, "%s", text);
 }
 
 

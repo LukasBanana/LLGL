@@ -103,8 +103,11 @@ static void PostReport(ReportType type, const char* text, const ColorCodes& colo
 {
     std::lock_guard<std::mutex> guard{ g_logState.lock };
 
-    if (LogListener* listenerStd = g_logState.listenerStd.get())
-        listenerStd->Invoke(type, text, colors);
+    if (type != ReportType::Debug)
+    {
+        if (LogListener* listenerStd = g_logState.listenerStd.get())
+            listenerStd->Invoke(type, text, colors);
+    }
 
     for (const auto& listener : g_logState.listeners)
         listener->Invoke(type, text, colors);
@@ -154,6 +157,20 @@ LLGL_EXPORT void Errorf(const ColorCodes& colors, const char* format, ...)
     }
 }
 
+LLGL_EXPORT void Debugf(const char* format, ...)
+{
+    if (!g_logRecursionLock)
+    {
+        std::lock_guard<TrivialLock> guard{ g_logRecursionLock };
+        std::string str;
+        LLGL_STRING_PRINTF(str, format);
+
+        /* Actual debug output is forwarded to platform specific output directly, not through event listeners */
+        DebugPrint(str.c_str());
+        PostReport(ReportType::Debug, str.c_str());
+    }
+}
+
 template <typename TCallback>
 static LogHandle RegisterCallbackInternal(const TCallback& callback, void* userData)
 {
@@ -182,10 +199,10 @@ LLGL_EXPORT LogHandle RegisterCallbackReport(Report& report)
         {
             if (auto* report = static_cast<Report*>(userData))
             {
-                if (type == ReportType::Error)
-                    report->Errorf("%s", text);
-                else
+                if (type == ReportType::Default)
                     report->Printf("%s", text);
+                else if (type == ReportType::Error)
+                    report->Errorf("%s", text);
             }
         },
         &report
@@ -194,10 +211,11 @@ LLGL_EXPORT LogHandle RegisterCallbackReport(Report& report)
 
 static void PrintToStandardOutput(ReportType type, const char* text)
 {
+    const bool isStderr = (type != ReportType::Default);
     #ifdef LLGL_OS_ANDROID
-    (void)__android_log_print((type == ReportType::Error ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO), "LLGL", "%s", text);
+    (void)__android_log_print((isStderr ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO), "LLGL", "%s", text);
     #else
-    ::fprintf((type == ReportType::Error ? stderr : stdout), "%s", text);
+    ::fprintf((isStderr ? stderr : stdout), "%s", text);
     #endif
 }
 

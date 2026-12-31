@@ -160,7 +160,7 @@ Instance* AllocateInstancesInGroup(uint32_t groupId, uint32_t count) {
     // Otherwise, the capacity of this groups is still sufficient to hold `count` new instances
     if (group.numInstances + count > group.instanceCapacity)
     {
-        // Grow the capacity for this group by 150%.
+        // Grow the capacity for this group by 50%.
         // This grow strategy is similar to how std::vector::resize() works.
         uint32_t numMinCount = group.numInstances + count;
         uint32_t numCapacity = numMinCount + numMinCount/2;

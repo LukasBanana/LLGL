@@ -15,14 +15,14 @@ namespace LLGL
 {
 
 
-LLGL_EXPORT void DebugPuts(const char* text)
+LLGL_EXPORT void DebugPrint(const char* text)
 {
     #ifdef LLGL_DEBUG
     /* Print to Xcode debug console */
-    NSLog(@"%@\n", @(text));
+    NSLog(@"%@", @(text));
     #else
     /* Print to standard error stream */
-    ::fprintf(stderr, "%s\n", text);
+    ::fprintf(stderr, "%s", text);
     #endif
 }
 

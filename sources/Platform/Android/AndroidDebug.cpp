@@ -13,9 +13,9 @@ namespace LLGL
 {
 
 
-LLGL_EXPORT void DebugPuts(const char* text)
+LLGL_EXPORT void DebugPrint(const char* text)
 {
-    (void)__android_log_print(ANDROID_LOG_ERROR, "LLGL", "%s\n", text);
+    (void)__android_log_print(ANDROID_LOG_ERROR, "LLGL", "%s", text);
 }
 
 LLGL_EXPORT UTF8String DebugStackTrace(unsigned firstStackFrame, unsigned maxNumStackFrames)

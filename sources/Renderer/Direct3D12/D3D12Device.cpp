@@ -12,6 +12,7 @@
 #include "../../Platform/Debug.h"
 #include <LLGL/Platform/Platform.h>
 #include <LLGL/Utils/ForRange.h>
+#include <LLGL/Log.h>
 
 
 namespace LLGL
@@ -238,8 +239,8 @@ static void LLGL_API_STDCALL D3D12DebugMessageCallback(D3D12_MESSAGE_CATEGORY ca
 {
     if (severity == D3D12_MESSAGE_SEVERITY_ERROR && !IsRuntimeOwnedD3D12ValidationError(id))
     {
-        DebugPrintf(
-            "D3D12 debug validation [D3D12_MESSAGE_SEVERITY_ERROR]: %s (ID=%d)",
+        Log::Debugf(
+            "D3D12 debug validation [D3D12_MESSAGE_SEVERITY_ERROR]: %s (ID=%d)\n",
             description, static_cast<int>(id)
         );
 

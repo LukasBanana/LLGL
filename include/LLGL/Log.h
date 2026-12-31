@@ -50,6 +50,12 @@ enum class ReportType
     \see Errorf.
     */
     Error,
+
+    /**
+    \brief Debug message type. Forwarded to \c stderr and the debugger log output if a debugger is present.
+    \see Debugf
+    */
+    Debug,
 };
 
 
@@ -250,6 +256,13 @@ LLGL_EXPORT void Errorf(const char* format, ...);
 \see Report::Errorf
 */
 LLGL_EXPORT void Errorf(const ColorCodes& colors, const char* format, ...);
+
+/**
+\brief Prints a single line to the debug log output if a debugger is present.
+\param[in] format Specifies the formatted text. Sames as \c ::printf.
+\remarks If this is called recursively, i.e. inside another log callback function, this function has no effect.
+*/
+LLGL_EXPORT void Debugf(const char* format, ...);
 
 /**
 \brief Registers a new log callback. No log callback is specified by default, in which case the reports are ignored.

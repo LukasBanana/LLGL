@@ -9,6 +9,7 @@
 #include "CoreUtils.h"
 #include "StringUtils.h"
 #include <LLGL/Report.h>
+#include <LLGL/Log.h>
 #include "../Platform/Debug.h"
 #include <stdexcept>
 #include <stdarg.h>
@@ -61,7 +62,7 @@ LLGL_EXPORT void Trap(Exception exception, const char* origin, const char* forma
     /* Print debug report */
     report = DebugStackTrace().c_str() + report;
 
-    DebugPuts(report.c_str());
+    Log::Debugf("%s\n", report.c_str());
 
     /* Break execution if there's a debugger attached */
     LLGL_DEBUG_BREAK();

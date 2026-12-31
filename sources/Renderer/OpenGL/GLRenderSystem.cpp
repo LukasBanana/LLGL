@@ -35,6 +35,7 @@
 #include "RenderState/GLGraphicsPSO.h"
 #include "RenderState/GLComputePSO.h"
 #include <LLGL/Utils/ForRange.h>
+#include <LLGL/Log.h>
 
 #ifdef LLGL_OPENGL
 #   include "Shader/GLSeparableShader.h"
@@ -613,8 +614,8 @@ void GL_APIENTRY GLDebugCallback(GLenum source, GLenum type, GLuint id, GLenum s
 #endif
 {
     /* Forward callback to log */
-    DebugPrintf(
-        "glDebugMessageCallback (%s, %s, %s): %s",
+    Log::Debugf(
+        "glDebugMessageCallback (%s, %s, %s): %s\n",
         GLDebugSourceToStr(source), GLDebugTypeToStr(type), GLDebugSeverityToStr(severity), message
     );
 
