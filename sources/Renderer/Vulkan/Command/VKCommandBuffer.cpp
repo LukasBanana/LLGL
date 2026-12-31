@@ -83,7 +83,9 @@ VKCommandBuffer::VKCommandBuffer(
                 usageFlags_ |= VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
             }
         }
-        if ((desc.flags & CommandBufferFlags::MultiSubmit) == 0)
+        if ((desc.flags & CommandBufferFlags::MultiSubmit) != 0)
+            usageFlags_ |= VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT;
+        else
             usageFlags_ |= VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     }
 
@@ -1777,11 +1779,12 @@ void VKCommandBuffer::FlushPendingStorageWriteBarrier(VkPipelineStageFlags dstSt
 {
     if (pendingStorageWriteStages_ != 0 && CanSubmitBarrier())
     {
+        /* Storage buffers can also be consumed as indirect arguments, index buffers, or vertex buffers, e.g. by GPU-driven culling */
         SubmitMemoryBarrier(
             VK_ACCESS_SHADER_WRITE_BIT,
-            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT,
             pendingStorageWriteStages_,
-            dstStageMask
+            dstStageMask | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT
         );
         pendingStorageWriteStages_ = 0;
     }

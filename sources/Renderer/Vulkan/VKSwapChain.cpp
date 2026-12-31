@@ -809,6 +809,10 @@ static std::vector<VkFormat> GetDepthStencilFormatPreference(const SwapChainDesc
 
 VkFormat VKSwapChain::PickDepthStencilFormat(const SwapChainDescriptor& desc) const
 {
+    /* Only omit the depth-stencil buffer if it is explicitly disabled (same as DXPickDepthStencilFormat) */
+    if (desc.depthStencilFormat == Format::Undefined && desc.depthBits == 0 && desc.stencilBits == 0)
+        return VK_FORMAT_UNDEFINED;
+
     const std::vector<VkFormat> formats = GetDepthStencilFormatPreference(desc);
     return VKFindSupportedImageFormat(
         physicalDevice_,
